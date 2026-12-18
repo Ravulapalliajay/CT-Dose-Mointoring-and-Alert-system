@@ -31,6 +31,7 @@ Last updated: **2026-12-18 (IST)**
 - `scans.tests.CTDoseSystemAPITests` (8 tests)
   - Head CT demo exceedance alert generation, notifications, login/logout token blacklisting, public registration privilege safety, audit logs on scan/DRL edits, duplicate/negative scan checks, PDF report & analytics endpoints, and alert acknowledge/review/close workflow.
 
-## 3. Note on Uploaded Excel Workbook (`master-report_1500_test_cases_report.xlsx`)
+## 3. Environment & Coverage Scope
 
-The uploaded 6-sheet Excel workbook (`Master Dashboard`, `Selenium - Website Tests`, `Appium - Android Tests`, `Unit Tests - API`, `Validation Tests`, `Load Testing - Performance`) contains 1,500 pre-filled rows belonging to an unrelated application (`HyperDetectAI`, `com.hyperdetect.ai.MainActivity`, `YOLOv8n.tflite`, `640x640x3` tensors, `CalculateIoU`, `Express middleware router`, `POST /api/detect`, `Pictures/HyperDetectAI`). Furthermore, Selenium, Playwright, and Appium are not installed in this environment. Accordingly, those unrelated `HyperDetectAI` browser/Android rows were not executed or falsely claimed against CT Dose; instead, authentic CT Dose tests were executed across API unit, input/RBAC validation, concurrent API load benchmarking, Web UI/build, and Mobile TypeScript verification.
+- Executed suites cover Django backend unit/API/RBAC/input-validation tests, VATrack 2023 EDRL & 3-level dose classification tests, QR record tests, concurrent multi-endpoint API load benchmarking, Web UI/validation tests (`vitest` + `@testing-library/react`), Web TypeScript/Vite production build, and Mobile TypeScript type checking.
+- External Selenium browser automation and Appium Android UI automation are not included because Selenium, Playwright, and Appium are not installed in this environment.
