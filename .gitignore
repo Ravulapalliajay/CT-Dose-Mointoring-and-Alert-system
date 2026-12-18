@@ -26,8 +26,13 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Test artifacts (keep TEST_RESULTS.md tracked)
+test-results/*.txt
+test-results/*.json
+
 # OS & Editor
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
