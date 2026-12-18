@@ -66,6 +66,13 @@ jobs:
           mkdir -p ../test-results
           python manage.py test --verbosity=2 2>&1 | tee ../test-results/backend-test-output.txt
 
+      - name: Seed demo data and run concurrent API load benchmark
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python manage.py migrate --noinput
+          python manage.py seed_demo_data
+          python manage.py run_load_benchmark --requests 140 --concurrency 8 --json-out ../test-results/load-benchmark.json
+
       - name: Publish backend test summary
         if: always()
         run: |
@@ -73,13 +80,19 @@ jobs:
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           tail -n 30 test-results/backend-test-output.txt >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "## Concurrent API Load Benchmark" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat test-results/load-benchmark.json >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload backend test results artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: backend-test-results
-          path: test-results/backend-test-output.txt
+          path: |
+            test-results/backend-test-output.txt
+            test-results/load-benchmark.json
 
   web-frontend-tests-and-build:
     name: Web App Unit Tests & Production Build

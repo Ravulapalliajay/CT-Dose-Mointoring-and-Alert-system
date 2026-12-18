@@ -8,6 +8,10 @@ from patients.models import Patient
 from scanners.models import CTScanner, ScanProtocol
 
 
+def default_scan_time():
+    return timezone.localtime().time()
+
+
 def generate_scan_id():
     year = timezone.now().year
     last = CTScan.objects.order_by("-id").first()
@@ -59,7 +63,7 @@ class CTScan(models.Model):
     )
     protocol_name = models.CharField(max_length=180, blank=True)
     scan_date = models.DateField(default=date.today, db_index=True)
-    scan_time = models.TimeField(default=datetime.now)
+    scan_time = models.TimeField(default=default_scan_time)
     scan_type = models.CharField(max_length=120, db_index=True)
     body_region = models.CharField(max_length=120, db_index=True)
     series_description = models.TextField(blank=True)
