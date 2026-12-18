@@ -178,3 +178,22 @@ jobs:
           name: mobile-test-results
           path: test-results/mobile-typecheck.txt
 
+  master-dashboard-summary:
+    name: Master Test Suite Dashboard
+    runs-on: ubuntu-latest
+    needs:
+      - backend-api-and-validation-tests
+      - web-frontend-tests-and-build
+      - mobile-app-typecheck
+    if: always()
+
+    steps:
+      - name: Publish combined Master Dashboard summary
+        run: |
+          echo "# CT Dose Monitoring & Alert System — Master CI Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Suite | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Unit Tests, Validation & Load Benchmark (PostgreSQL 16) | ${{ needs.backend-api-and-validation-tests.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Website UI Tests & Production Build (Vitest + Vite) | ${{ needs.web-frontend-tests-and-build.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Mobile App TypeScript Verification (Expo / RN) | ${{ needs.mobile-app-typecheck.result }} |" >> "$GITHUB_STEP_SUMMARY"
+

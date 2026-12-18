@@ -1,0 +1,83 @@
+name: "Validation Tests"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validation-tests:
+    name: Input Validation, RBAC & Migration Safety Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ct_dose_db
+          POSTGRES_USER: ct_dose_user
+          POSTGRES_PASSWORD: ct_dose_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ct_dose_user -d ct_dose_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      USE_SQLITE: "False"
+      DB_NAME: ct_dose_db
+      DB_USER: ct_dose_user
+      DB_PASSWORD: ct_dose_ci_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      SECRET_KEY: "ci-only-secret-key-not-for-production"
+      DEBUG: "False"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: CT-DOSE-BACKEND/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Django system & migration consistency checks
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+
+      - name: Run Validation, RBAC & Injection-Safety test suite
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          mkdir -p ../test-results
+          python manage.py test dose_monitoring.test_validation_and_load.ValidationAndSecurityAPITests --verbosity=2 2>&1 | tee ../test-results/validation-output.txt
+
+      - name: Publish Validation summary
+        if: always()
+        run: |
+          echo "## Validation Tests (RBAC, Dose Bounds, SQLi/XSS, QR)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 25 test-results/validation-output.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Validation artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-test-results
+          path: test-results/validation-output.txt
+

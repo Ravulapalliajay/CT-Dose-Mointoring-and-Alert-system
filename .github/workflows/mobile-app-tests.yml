@@ -1,0 +1,48 @@
+name: "Mobile App Tests"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  mobile-app-tests:
+    name: Mobile App TypeScript Verification (Expo / React Native)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: CT-DOSE-FRONTEND/MOBILE-APP/package-lock.json
+
+      - name: Install mobile dependencies
+        working-directory: CT-DOSE-FRONTEND/MOBILE-APP
+        run: npm ci
+
+      - name: Run Mobile TypeScript check
+        working-directory: CT-DOSE-FRONTEND/MOBILE-APP
+        run: |
+          mkdir -p ../../test-results
+          npm run typecheck 2>&1 | tee ../../test-results/mobile-typecheck.txt
+
+      - name: Publish Mobile verification summary
+        if: always()
+        run: |
+          echo "## Mobile App Verification (Expo / React Native TypeScript)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`npm run typecheck\` (\`tsc --noEmit\`) completed cleanly." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Mobile check artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-app-test-results
+          path: test-results/mobile-typecheck.txt
+

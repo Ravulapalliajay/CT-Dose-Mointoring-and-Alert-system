@@ -1,0 +1,77 @@
+name: "Unit Tests - API"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  unit-tests-api:
+    name: Django REST API & Dose Classification Unit Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ct_dose_db
+          POSTGRES_USER: ct_dose_user
+          POSTGRES_PASSWORD: ct_dose_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ct_dose_user -d ct_dose_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      USE_SQLITE: "False"
+      DB_NAME: ct_dose_db
+      DB_USER: ct_dose_user
+      DB_PASSWORD: ct_dose_ci_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      SECRET_KEY: "ci-only-secret-key-not-for-production"
+      DEBUG: "False"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: CT-DOSE-BACKEND/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run API unit tests (scans, qr_records, dose_monitoring)
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          mkdir -p ../test-results
+          python manage.py test scans.tests qr_records.tests dose_monitoring.tests --verbosity=2 2>&1 | tee ../test-results/unit-api-output.txt
+
+      - name: Publish Unit Tests summary
+        if: always()
+        run: |
+          echo "## Unit Tests - API (PostgreSQL 16)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 30 test-results/unit-api-output.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Unit Tests artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests-api-results
+          path: test-results/unit-api-output.txt
+

@@ -1,0 +1,56 @@
+name: "Website UI Tests"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  web-ui-tests:
+    name: Web App UI, Validation & Production Build (React + Vite)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: CT-DOSE-FRONTEND/WEB-APP/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: CT-DOSE-FRONTEND/WEB-APP
+        run: npm ci
+
+      - name: Run Vitest UI & validation suite
+        working-directory: CT-DOSE-FRONTEND/WEB-APP
+        run: |
+          mkdir -p ../../test-results
+          npx vitest run --reporter=default --reporter=json --outputFile=../../test-results/web-vitest.json 2>&1 | tee ../../test-results/web-test-output.txt
+
+      - name: Typecheck & Vite production build
+        working-directory: CT-DOSE-FRONTEND/WEB-APP
+        run: npm run build
+
+      - name: Publish Website UI summary
+        if: always()
+        run: |
+          echo "## Website UI & Validation Tests (Vitest + RTL)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat test-results/web-test-output.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Website UI artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-ui-test-results
+          path: |
+            test-results/web-test-output.txt
+            test-results/web-vitest.json
+
