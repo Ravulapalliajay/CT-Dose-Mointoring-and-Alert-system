@@ -1,0 +1,33 @@
+# Python & Django
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.sqlite3
+db.sqlite3
+staticfiles/
+media/
+.pytest_cache/
+
+# Environment variables (keep .env.example files tracked)
+.env
+.env.local
+.env.*.local
+
+# Node, Vite, React & Expo
+node_modules/
+dist/
+build/
+.expo/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,14 @@
+{
+  "name": "ct-dose-workspace-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Root convenience launcher for independent CT-DOSE-BACKEND and CT-DOSE-FRONTEND projects.",
+  "scripts": {
+    "dev": "node -e \"const cp=require('child_process');const b=cp.spawn('.venv\\\\Scripts\\\\python.exe',['manage.py','runserver','0.0.0.0:8000'],{cwd:'CT-DOSE-BACKEND',stdio:'inherit'});const w=cp.spawn('npm.cmd',['--prefix','CT-DOSE-FRONTEND/WEB-APP','run','dev','--','--host'],{stdio:'inherit',shell:true});const stop=()=>{b.kill();w.kill();process.exit();};process.on('SIGINT',stop);process.on('SIGTERM',stop);\"",
+    "dev:backend": "node -e \"require('child_process').spawn('.venv\\\\Scripts\\\\python.exe',['manage.py','runserver','0.0.0.0:8000'],{cwd:'CT-DOSE-BACKEND',stdio:'inherit'})\"",
+    "dev:web": "npm --prefix CT-DOSE-FRONTEND/WEB-APP run dev -- --host",
+    "dev:mobile": "npm --prefix CT-DOSE-FRONTEND/MOBILE-APP run start",
+    "build": "npm --prefix CT-DOSE-FRONTEND/WEB-APP run build",
+    "test": "npm --prefix CT-DOSE-FRONTEND/WEB-APP test"
+  }
+}

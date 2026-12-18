@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "CT DoseGuard",
+    "slug": "ct-dose-monitoring-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#0F2942",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.citygeneral.ctdoseguard",
+      "infoPlist": {
+        "NSUserNotificationsUsageDescription": "Receive urgent CT radiation dose review alerts.",
+        "NSCameraUsageDescription": "Scan patient QR code cards to access authorized CT dose records."
+      }
+    },
+    "android": {
+      "package": "org.citygeneral.ctdoseguard",
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "CAMERA"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#1D6FA5"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow CT DoseGuard to scan patient QR access cards."
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "https://api.ctdose-hospital.example.com/api"
+    }
+  }
+}
+
