@@ -1,14 +1,16 @@
+from datetime import timedelta
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from accounts.models import Doctor, User
+from accounts.models import Doctor, Hospital, User
 from accounts.permissions import IsActiveAuthenticated, IsClinicalStaff, IsDoctorOrAdmin
 from audit.utils import log_audit
 from notifications.services import dispatch_alert_notifications
-from .models import AlertAssignment, ClinicalReview, DoseAlert
+from .models import AlarmEvent, AlertAssignment, ClinicalReview, DoseAlert
 from .serializers import (
+    AlarmEventSerializer,
     AlertAssignmentSerializer,
     ClinicalReviewSerializer,
     DoseAlertSerializer,
@@ -22,7 +24,7 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
     ordering_fields = ["created_at", "category", "status", "recorded_dlp", "recorded_ctdivol"]
 
     def get_permissions(self):
-        if self.action in ("create", "acknowledge"):
+        if self.action in ("create", "acknowledge", "alarm_event", "test_alarm"):
             return [IsClinicalStaff()]
         if self.action in ("review", "assign", "close", "set_status"):
             return [IsDoctorOrAdmin()]
@@ -56,6 +58,9 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
         department = self.request.query_params.get("department")
         if department:
             qs = qs.filter(scan__department_id=department)
+        scanner = self.request.query_params.get("scanner")
+        if scanner:
+            qs = qs.filter(scan__scanner_id=scanner)
         scan_type = self.request.query_params.get("scan_type")
         if scan_type:
             qs = qs.filter(scan__scan_type__iexact=scan_type)
@@ -76,6 +81,13 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         alert = serializer.save()
+        AlarmEvent.objects.create(
+            alert=alert,
+            event_type=AlarmEvent.EventType.TRIGGERED,
+            severity=alert.category,
+            actor=self.request.user,
+            details=f"Alert {alert.alert_id} created manually ({alert.category}).",
+        )
         log_audit(
             actor=self.request.user,
             action="CREATE_ALERT",
@@ -90,11 +102,18 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
     def acknowledge(self, request, pk=None):
         alert = self.get_object()
         prev_status = alert.status
-        if alert.status == DoseAlert.Status.OPEN:
+        if alert.status in (DoseAlert.Status.NEW, DoseAlert.Status.OPEN):
             alert.status = DoseAlert.Status.ACKNOWLEDGED
         alert.acknowledged_by = request.user
         alert.acknowledged_at = timezone.now()
         alert.save()
+        AlarmEvent.objects.create(
+            alert=alert,
+            event_type=AlarmEvent.EventType.ACKNOWLEDGED,
+            severity=alert.category,
+            actor=request.user,
+            details=request.data.get("notes") or f"Alert {alert.alert_id} acknowledged by {request.user.email}.",
+        )
         log_audit(
             actor=request.user,
             action="ACKNOWLEDGE_ALERT",
@@ -269,4 +288,114 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
             {"detail": "Dose alerts cannot be permanently deleted; close them with a documented reason."},
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+    @action(detail=True, methods=["post"], url_path="alarm-event")
+    def alarm_event(self, request, pk=None):
+        alert = self.get_object()
+        event_type = (request.data.get("event_type") or "").upper()
+        valid_types = {c[0] for c in AlarmEvent.EventType.choices}
+        if event_type not in valid_types:
+            return Response(
+                {"detail": f"Invalid event_type. Allowed: {', '.join(sorted(valid_types))}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        snoozed_until = None
+        if event_type == AlarmEvent.EventType.SNOOZED:
+            try:
+                mins = int(request.data.get("snooze_minutes", 5))
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "snooze_minutes must be an integer."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if mins < 1 or mins > 120:
+                return Response(
+                    {"detail": "snooze_minutes must be between 1 and 120."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            snoozed_until = timezone.now() + timedelta(minutes=mins)
+
+        evt = AlarmEvent.objects.create(
+            alert=alert,
+            event_type=event_type,
+            severity=alert.category,
+            actor=request.user,
+            snoozed_until=snoozed_until,
+            details=request.data.get("details")
+            or f"Audio alarm {event_type} on {alert.alert_id} ({alert.category}).",
+        )
+        log_audit(
+            actor=request.user,
+            action=f"ALARM_{event_type}",
+            model_name="DoseAlert",
+            object_id=alert.alert_id,
+            summary=f"Audio alarm event {event_type} on alert {alert.alert_id}.",
+            request=request,
+        )
+        return Response(AlarmEventSerializer(evt).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], url_path="alarm-events")
+    def alarm_events(self, request):
+        allowed_alerts = self.get_queryset().values_list("id", flat=True)
+        qs = AlarmEvent.objects.select_related(
+            "alert", "alert__patient", "alert__scan__scanner", "actor"
+        ).filter(Q(alert_id__in=allowed_alerts) | Q(alert__isnull=True))
+        event_type = request.query_params.get("event_type")
+        if event_type:
+            qs = qs.filter(event_type=event_type.upper())
+        return Response(AlarmEventSerializer(qs[:60], many=True).data)
+
+    @action(detail=False, methods=["post"], url_path="test-alarm")
+    def test_alarm(self, request):
+        severity = (request.data.get("severity") or "WARNING").upper()
+        if severity not in (DoseAlert.Category.WARNING, DoseAlert.Category.CRITICAL):
+            severity = DoseAlert.Category.WARNING
+        evt = AlarmEvent.objects.create(
+            alert=None,
+            event_type=AlarmEvent.EventType.TEST_SOUND,
+            severity=severity,
+            actor=request.user,
+            details=f"Administrator/staff tested {severity} audio alarm sound.",
+        )
+        log_audit(
+            actor=request.user,
+            action="TEST_AUDIO_ALARM",
+            model_name="Hospital",
+            object_id="AUDIO_ALARM",
+            summary=f"Tested {severity} audio alarm sound.",
+            request=request,
+        )
+        return Response(AlarmEventSerializer(evt).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], url_path="alarm-config")
+    def alarm_config(self, request):
+        hospital = Hospital.objects.first()
+        cfg = (
+            dict(hospital.audio_alarm_settings or {})
+            if hospital
+            else {
+                "enabled": True,
+                "volume": 0.75,
+                "play_on_warning": True,
+                "play_on_critical": True,
+                "critical_repeat_seconds": 4,
+                "snooze_minutes": 5,
+            }
+        )
+        active_qs = self.get_queryset().filter(
+            status__in=[DoseAlert.Status.NEW, DoseAlert.Status.OPEN]
+        )
+        return Response(
+            {
+                "audio_alarm_settings": cfg,
+                "active_critical_count": active_qs.filter(
+                    category=DoseAlert.Category.CRITICAL
+                ).count(),
+                "active_warning_count": active_qs.filter(
+                    category=DoseAlert.Category.WARNING
+                ).count(),
+                "active_alerts": DoseAlertSerializer(active_qs[:15], many=True).data,
+            }
+        )
+
 

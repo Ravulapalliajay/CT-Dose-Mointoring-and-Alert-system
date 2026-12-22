@@ -1,5 +1,35 @@
 from rest_framework import serializers
-from .models import AlertAssignment, ClinicalReview, DoseAlert
+from .models import AlarmEvent, AlertAssignment, ClinicalReview, DoseAlert
+
+
+class AlarmEventSerializer(serializers.ModelSerializer):
+    alert_code = serializers.CharField(source="alert.alert_id", read_only=True)
+    patient_code = serializers.CharField(source="alert.patient.patient_id", read_only=True)
+    scanner_code = serializers.CharField(source="alert.scan.scanner.scanner_code", read_only=True)
+    actor_name = serializers.SerializerMethodField()
+    actor_email = serializers.CharField(source="actor.email", read_only=True)
+
+    class Meta:
+        model = AlarmEvent
+        fields = [
+            "id",
+            "alert",
+            "alert_code",
+            "patient_code",
+            "scanner_code",
+            "event_type",
+            "severity",
+            "actor",
+            "actor_name",
+            "actor_email",
+            "snoozed_until",
+            "details",
+            "created_at",
+        ]
+        read_only_fields = ["id", "actor", "created_at"]
+
+    def get_actor_name(self, obj):
+        return obj.actor.full_name if obj.actor else "System"
 
 
 class AlertAssignmentSerializer(serializers.ModelSerializer):
@@ -52,8 +82,11 @@ class DoseAlertSerializer(serializers.ModelSerializer):
     scan_code = serializers.CharField(source="scan.scan_id", read_only=True)
     scan_type = serializers.CharField(source="scan.scan_type", read_only=True)
     scan_date = serializers.DateField(source="scan.scan_date", read_only=True)
+    scanner_id = serializers.IntegerField(source="scan.scanner_id", read_only=True)
+    scanner_code = serializers.CharField(source="scan.scanner.scanner_code", read_only=True)
     scanner_name = serializers.CharField(source="scan.scanner.name", read_only=True)
     scanner_model = serializers.SerializerMethodField()
+    department_id = serializers.IntegerField(source="scan.department_id", read_only=True)
     department_name = serializers.CharField(
         source="scan.department.name", read_only=True
     )
@@ -82,8 +115,11 @@ class DoseAlertSerializer(serializers.ModelSerializer):
             "scan_code",
             "scan_type",
             "scan_date",
+            "scanner_id",
+            "scanner_code",
             "scanner_name",
             "scanner_model",
+            "department_id",
             "department_name",
             "patient",
             "patient_code",

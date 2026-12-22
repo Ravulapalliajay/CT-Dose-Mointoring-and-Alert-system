@@ -6,12 +6,16 @@ import LoginPage from "./pages/LoginPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import DashboardPage from "./pages/DashboardPage";
 import PatientsPage from "./pages/PatientsPage";
+import PatientDoseHistoryPage from "./pages/PatientDoseHistoryPage";
 import ScanRegistrationPage from "./pages/ScanRegistrationPage";
 import DoseMonitoringPage from "./pages/DoseMonitoringPage";
 import VATrackDashboardPage from "./pages/VATrackDashboardPage";
+import AITrendAnalysisPage from "./pages/AITrendAnalysisPage";
 import AlertsPage from "./pages/AlertsPage";
 import ScanHistoryPage from "./pages/ScanHistoryPage";
+import ScannersPage from "./pages/ScannersPage";
 import ReportsPage from "./pages/ReportsPage";
+import AuditLogPage from "./pages/AuditLogPage";
 import AdminSettingsPage from "./pages/AdminSettingsPage";
 import QRDashboardPage from "./pages/QRDashboardPage";
 import QRListPage from "./pages/QRListPage";
@@ -63,6 +67,7 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="patients" element={<PatientsPage />} />
+            <Route path="patient-dose-history" element={<PatientDoseHistoryPage />} />
             <Route
               path="scans/new"
               element={
@@ -73,9 +78,19 @@ export default function App() {
             />
             <Route path="dose-monitoring" element={<DoseMonitoringPage />} />
             <Route path="vatrack-analytics" element={<VATrackDashboardPage />} />
+            <Route path="ai-trends" element={<AITrendAnalysisPage />} />
             <Route path="alerts" element={<AlertsPage />} />
             <Route path="scan-history" element={<ScanHistoryPage />} />
+            <Route path="scanners" element={<ScannersPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route
+              path="audit-log"
+              element={
+                <ProtectedRoute allowedRoles={["ADMIN"]}>
+                  <AuditLogPage />
+                </ProtectedRoute>
+              }
+            />
             <Route path="qr-records" element={<QRDashboardPage />} />
             <Route path="qr-records/list" element={<QRListPage />} />
             <Route

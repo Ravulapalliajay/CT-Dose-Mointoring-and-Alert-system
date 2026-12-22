@@ -4,19 +4,27 @@ import {
   Activity,
   BarChart3,
   Bell,
+  BrainCircuit,
   ClipboardList,
+  Clock,
+  Cpu,
   FileText,
+  History,
   LayoutDashboard,
   LogOut,
   Menu,
   PlusCircle,
   QrCode,
+  ScrollText,
   Settings,
   ShieldAlert,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { AlarmProvider, useAlarm } from "../context/AlarmContext";
 import api from "../services/api";
 import HospitalLogo from "../components/HospitalLogo";
 import { NotificationItem, UserRole } from "../types";
@@ -29,24 +37,52 @@ const NAV_ITEMS: Array<{
 }> = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/patients", label: "Patients", icon: Users, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
+  { to: "/patient-dose-history", label: "Patient Dose History", icon: History, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/qr-records", label: "QR Code Patient Records", icon: QrCode, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/scans/new", label: "Register CT Scan", icon: PlusCircle, roles: ["ADMIN", "TECHNICIAN"] },
   { to: "/dose-monitoring", label: "Dose Monitoring", icon: Activity, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/vatrack-analytics", label: "VATrack Dataset Analytics", icon: BarChart3, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
+  { to: "/ai-trends", label: "AI-Based Trend Analysis", icon: BrainCircuit, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/alerts", label: "Dose Alerts", icon: ShieldAlert, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/scan-history", label: "Scan History", icon: ClipboardList, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
+  { to: "/scanners", label: "Scanner Management", icon: Cpu, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/reports", label: "PDF Reports", icon: FileText, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
+  { to: "/audit-log", label: "Audit Log", icon: ScrollText, roles: ["ADMIN"] },
   { to: "/settings", label: "Admin Settings", icon: Settings, roles: ["ADMIN"] },
 ];
 
 export default function DashboardLayout() {
+  return (
+    <AlarmProvider>
+      <DashboardShell />
+    </AlarmProvider>
+  );
+}
+
+function DashboardShell() {
   const { user, logout } = useAuth();
+  const {
+    config: alarmCfg,
+    activeAlerts,
+    criticalAlerts,
+    criticalCount,
+    warningCount,
+    muted,
+    snoozedUntil,
+    audioUnlocked,
+    isRinging,
+    enableAudio,
+    toggleMute,
+    snoozeAll,
+    acknowledgeAlert,
+  } = useAlarm();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const canAck = Boolean(user && ["ADMIN", "DOCTOR", "TECHNICIAN"].includes(user.role));
 
   const loadNotifications = async () => {
     try {
@@ -131,7 +167,15 @@ export default function DashboardLayout() {
                 }
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
+                <span className="flex-1">{item.label}</span>
+                {item.to === "/alerts" && criticalCount > 0 && (
+                  <span
+                    aria-label={`${criticalCount} critical alerts`}
+                    className="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                  >
+                    {criticalCount}
+                  </span>
+                )}
               </NavLink>
             );
           })}
@@ -158,7 +202,7 @@ export default function DashboardLayout() {
             </button>
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-[#1D6FA5]">
-                CT Radiation Safety &amp; DRL Monitoring
+                CT DoseGuard &mdash; Radiation Safety Platform
               </p>
               <h1 className="text-base font-semibold text-[#0F2942] sm:text-lg">
                 {visibleNav.find((n) => n.to === location.pathname)?.label || "Clinical Portal"}
@@ -166,7 +210,44 @@ export default function DashboardLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {!audioUnlocked && alarmCfg.enabled && (
+              <button
+                type="button"
+                onClick={enableAudio}
+                className="hidden items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 md:inline-flex"
+              >
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Enable Audio</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? "Unmute dose alarms" : "Mute dose alarms"}
+              className={`relative inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold ${
+                criticalCount > 0
+                  ? "border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                  : muted
+                  ? "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-slate-600" aria-hidden="true" />
+              ) : (
+                <Volume2
+                  className={`h-4 w-4 ${isRinging ? "animate-pulse text-rose-600" : "text-[#1D6FA5]"}`}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="hidden xl:inline">{muted ? "Muted" : "Alarm On"}</span>
+              {criticalCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold text-white">
+                  {criticalCount}
+                </span>
+              )}
+            </button>
             <div className="relative">
               <button
                 type="button"
@@ -267,6 +348,90 @@ export default function DashboardLayout() {
             </button>
           </div>
         </header>
+
+        {activeAlerts.length > 0 && (
+          <section
+            aria-label="Live Smart Audio Dose Alarm"
+            className={`border-b px-4 py-2.5 sm:px-6 ${
+              criticalCount > 0
+                ? "border-rose-300 bg-rose-50 text-rose-950"
+                : "border-amber-300 bg-amber-50 text-amber-950"
+            }`}
+          >
+            {(() => {
+              const topAlert = criticalAlerts[0] || activeAlerts[0];
+              const isSnoozedNow = Boolean(snoozedUntil && Date.now() < snoozedUntil);
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold uppercase text-white ${
+                        topAlert.category === "CRITICAL" ? "bg-rose-600" : "bg-amber-600"
+                      }`}
+                    >
+                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                      {topAlert.category} ALARM ({activeAlerts.length} active)
+                    </span>
+                    {muted && (
+                      <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700">
+                        Audio Muted (Visual Alert Active)
+                      </span>
+                    )}
+                    {isSnoozedNow && !muted && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2 py-0.5 font-semibold text-amber-900">
+                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        Snoozed until {new Date(snoozedUntil!).toLocaleTimeString()}
+                      </span>
+                    )}
+                    <span className="font-medium">
+                      Patient: <strong>{topAlert.patient_code}</strong> &bull; Scanner:{" "}
+                      <strong>{topAlert.scanner_code || topAlert.scanner_name}</strong> &bull;{" "}
+                      {topAlert.scan_type} &bull; CTDIvol:{" "}
+                      <strong>{topAlert.recorded_ctdivol} mGy</strong> &bull; DLP:{" "}
+                      <strong>{topAlert.recorded_dlp} mGy·cm</strong>
+                      {warningCount > 0 && criticalCount > 0
+                        ? ` (+ ${warningCount} warning)`
+                        : ""}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100"
+                    >
+                      {muted ? "Unmute" : "Mute"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => snoozeAll(alarmCfg.snooze_minutes || 5)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100"
+                    >
+                      Snooze {alarmCfg.snooze_minutes || 5}m
+                    </button>
+                    {canAck && (
+                      <button
+                        type="button"
+                        onClick={() => acknowledgeAlert(topAlert.id)}
+                        className="rounded-md bg-[#0F2942] px-2.5 py-1 font-semibold text-white hover:bg-[#1D6FA5]"
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate("/alerts")}
+                      className="rounded-md border border-[#1D6FA5] bg-white px-2.5 py-1 font-semibold text-[#1D6FA5] hover:bg-sky-50"
+                    >
+                      Alert Center
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </section>
+        )}
 
         <main className="flex-1 p-4 sm:p-6">
           <Outlet />

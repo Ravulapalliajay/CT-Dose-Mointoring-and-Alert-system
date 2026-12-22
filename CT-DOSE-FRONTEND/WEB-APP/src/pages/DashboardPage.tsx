@@ -8,10 +8,13 @@ import {
   Cpu,
   Gauge,
   Info,
+  Radio,
+  RefreshCw,
   Scan,
   ShieldAlert,
   Users,
 } from "lucide-react";
+import { useAlarm } from "../context/AlarmContext";
 import {
   Bar,
   BarChart,
@@ -89,37 +92,53 @@ interface AnalyticsPayload {
 }
 
 export default function DashboardPage() {
+  const { refreshAlarms } = useAlarm();
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [filters, setFilters] = useState({ date_from: "", date_to: "", department: "" });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [liveMonitoring, setLiveMonitoring] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
 
-  const fetchDashboard = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const params: Record<string, string> = {};
-      if (filters.date_from) params.date_from = filters.date_from;
-      if (filters.date_to) params.date_to = filters.date_to;
-      if (filters.department) params.department = filters.department;
+  const fetchDashboard = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      setError("");
+      try {
+        const params: Record<string, string> = {};
+        if (filters.date_from) params.date_from = filters.date_from;
+        if (filters.date_to) params.date_to = filters.date_to;
+        if (filters.department) params.department = filters.department;
 
-      const [analyticsRes, deptRes] = await Promise.all([
-        api.get<AnalyticsPayload>("/dose/analytics/", { params }),
-        api.get<{ results: Department[] }>("/departments/", { params: { page_size: 100 } }),
-      ]);
-      setAnalytics(analyticsRes.data);
-      setDepartments(deptRes.data.results || []);
-    } catch {
-      setError("Failed to load live dashboard analytics from the backend.");
-    } finally {
-      setLoading(false);
-    }
-  }, [filters]);
+        const [analyticsRes, deptRes] = await Promise.all([
+          api.get<AnalyticsPayload>("/dose/analytics/", { params }),
+          api.get<{ results: Department[] }>("/departments/", { params: { page_size: 100 } }),
+        ]);
+        setAnalytics(analyticsRes.data);
+        setDepartments(deptRes.data.results || []);
+        setLastSyncedAt(new Date().toLocaleTimeString());
+        if (silent) {
+          refreshAlarms();
+        }
+      } catch {
+        setError("Failed to load live dashboard analytics from the backend.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [filters, refreshAlarms]
+  );
 
   useEffect(() => {
-    fetchDashboard();
+    fetchDashboard(false);
   }, [fetchDashboard]);
+
+  useEffect(() => {
+    if (!liveMonitoring) return;
+    const timer = setInterval(() => fetchDashboard(true), 10000);
+    return () => clearInterval(timer);
+  }, [liveMonitoring, fetchDashboard]);
 
   const kpis = analytics?.kpis;
   const thresholdCfg = analytics?.dose_threshold_settings;
@@ -139,6 +158,44 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-2.5 text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold ${
+              liveMonitoring
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                : "border-slate-300 bg-slate-100 text-slate-600"
+            }`}
+          >
+            <Radio
+              className={`h-3.5 w-3.5 ${liveMonitoring ? "animate-pulse text-emerald-600" : ""}`}
+              aria-hidden="true"
+            />
+            <span>{liveMonitoring ? "Live Dose Monitoring (10s Poll)" : "Live Polling Paused"}</span>
+          </span>
+          {lastSyncedAt && (
+            <span className="text-slate-500">Last updated: {lastSyncedAt}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLiveMonitoring((prev) => !prev)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {liveMonitoring ? "Pause Live Feed" : "Resume Live Feed"}
+          </button>
+          <button
+            type="button"
+            onClick={() => fetchDashboard(false)}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#1D6FA5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2942]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Sync Now</span>
+          </button>
+        </div>
+      </div>
+
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-end gap-4">
           <div>

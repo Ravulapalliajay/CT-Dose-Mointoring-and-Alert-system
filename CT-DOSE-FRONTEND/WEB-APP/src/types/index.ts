@@ -71,8 +71,16 @@ export interface CTScanner {
   manufacturer: string;
   model_name?: string;
   serial_number: string;
+  hospital?: number;
+  hospital_name?: string;
+  department?: number | null;
+  department_name?: string;
   location?: string;
+  installation_date?: string | null;
   is_active: boolean;
+  status_display?: string;
+  total_scans?: number;
+  last_data_received?: string | null;
 }
 
 export interface ScanProtocol {
@@ -153,8 +161,12 @@ export interface DoseAlert {
   scan_code: string;
   scan_type: string;
   scan_date: string;
+  scanner_id?: number;
+  scanner_code?: string;
   scanner_name?: string;
   scanner_model?: string;
+  department_id?: number | null;
+  department_name?: string;
   patient: number;
   patient_code: string;
   patient_name: string;
@@ -167,8 +179,13 @@ export interface DoseAlert {
   dlp_status?: string;
   status: "NEW" | "OPEN" | "ACKNOWLEDGED" | "UNDER_REVIEW" | "REVIEWED" | "CLOSED";
   status_label?: string;
+  acknowledged_by_name?: string | null;
+  acknowledged_at?: string | null;
   reviewed_by_name?: string | null;
   reviewed_at?: string | null;
+  closed_by_name?: string | null;
+  closed_at?: string | null;
+  closure_reason?: string;
   trigger_reason: string;
   assignments?: Array<{
     id: number;
@@ -241,6 +258,32 @@ export interface HospitalSettings {
     critical_percentage: number;
     disclaimer?: string;
   };
+  audio_alarm_settings?: AudioAlarmSettings;
+}
+
+export interface AudioAlarmSettings {
+  enabled: boolean;
+  volume: number;
+  play_on_warning: boolean;
+  play_on_critical: boolean;
+  critical_repeat_seconds: number;
+  snooze_minutes: number;
+}
+
+export interface AlarmEvent {
+  id: number;
+  alert?: number | null;
+  alert_code?: string | null;
+  patient_code?: string | null;
+  scanner_code?: string | null;
+  event_type: string;
+  severity: "NORMAL" | "WARNING" | "CRITICAL";
+  actor?: number | null;
+  actor_name: string;
+  actor_email?: string | null;
+  snoozed_until?: string | null;
+  details: string;
+  created_at: string;
 }
 
 export interface PatientQRCode {

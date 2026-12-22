@@ -1,20 +1,61 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, MessageSquarePlus, Search, UserCheck } from "lucide-react";
+import {
+  BellRing,
+  Check,
+  CheckCircle2,
+  Clock,
+  MessageSquarePlus,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useAlarm } from "../context/AlarmContext";
 import api from "../services/api";
 import ModalDialog from "../components/ModalDialog";
 import StatusBadge from "../components/StatusBadge";
-import { Doctor, DoseAlert } from "../types";
+import {
+  AlarmEvent,
+  CTScanner,
+  Department,
+  Doctor,
+  DoseAlert,
+} from "../types";
 
 export default function AlertsPage() {
   const { user } = useAuth();
+  const {
+    config: alarmCfg,
+    muted,
+    snoozedUntil,
+    criticalCount,
+    warningCount,
+    isRinging,
+    toggleMute,
+    snoozeAll,
+    testSound,
+    refreshAlarms,
+  } = useAlarm();
+
   const canAck = Boolean(user && ["ADMIN", "DOCTOR", "TECHNICIAN"].includes(user.role));
   const canReviewOrClose = Boolean(user && ["ADMIN", "DOCTOR"].includes(user.role));
 
+  const [viewMode, setViewMode] = useState<"alerts" | "events">("alerts");
   const [alerts, setAlerts] = useState<DoseAlert[]>([]);
+  const [alarmEvents, setAlarmEvents] = useState<AlarmEvent[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [scanners, setScanners] = useState<CTScanner[]>([]);
+  const [normalScansCount, setNormalScansCount] = useState(0);
+
   const [category, setCategory] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [departmentFilter, setDepartmentFilter] = useState("");
+  const [scannerFilter, setScannerFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -26,23 +67,57 @@ export default function AlertsPage() {
   const [closureReason, setClosureReason] = useState("");
   const [actionError, setActionError] = useState("");
 
+  const fetchLookups = useCallback(async () => {
+    try {
+      const [dRes, deptRes, scanRes, analyticsRes] = await Promise.all([
+        api.get("/doctors/", { params: { page_size: 100 } }),
+        api.get("/departments/", { params: { page_size: 100 } }),
+        api.get("/scanners/", { params: { page_size: 100 } }),
+        api.get("/dose/analytics/"),
+      ]);
+      setDoctors(dRes.data.results || []);
+      setDepartments(deptRes.data.results || []);
+      setScanners(scanRes.data.results || []);
+      setNormalScansCount(analyticsRes.data?.kpis?.normal_scans || 0);
+    } catch {
+      // Ignore optional lookup errors
+    }
+  }, []);
+
   const fetchAlerts = useCallback(async () => {
     setLoading(true);
     try {
       const params: Record<string, string | number> = { page_size: 100 };
       if (category) params.category = category;
       if (statusFilter) params.status = statusFilter;
+      if (departmentFilter) params.department = departmentFilter;
+      if (scannerFilter) params.scanner = scannerFilter;
+      if (dateFrom) params.date_from = dateFrom;
+      if (dateTo) params.date_to = dateTo;
       if (search.trim()) params.search = search.trim();
-      const [aRes, dRes] = await Promise.all([
+
+      const [aRes, eRes] = await Promise.all([
         api.get("/alerts/", { params }),
-        api.get("/doctors/", { params: { page_size: 100 } }),
+        api.get("/alerts/alarm-events/"),
       ]);
       setAlerts(aRes.data.results || []);
-      setDoctors(dRes.data.results || []);
+      setAlarmEvents(eRes.data || []);
     } finally {
       setLoading(false);
     }
-  }, [category, statusFilter, search]);
+  }, [
+    category,
+    statusFilter,
+    departmentFilter,
+    scannerFilter,
+    dateFrom,
+    dateTo,
+    search,
+  ]);
+
+  useEffect(() => {
+    fetchLookups();
+  }, [fetchLookups]);
 
   useEffect(() => {
     fetchAlerts();
@@ -51,15 +126,17 @@ export default function AlertsPage() {
   const reloadSelected = async (id: number) => {
     const res = await api.get<DoseAlert>(`/alerts/${id}/`);
     setSelected(res.data);
-    fetchAlerts();
+    await Promise.all([fetchAlerts(), refreshAlarms()]);
   };
 
   const handleAcknowledge = async (id: number) => {
     setActionError("");
     try {
-      await api.patch(`/alerts/${id}/acknowledge/`, {});
+      await api.patch(`/alerts/${id}/acknowledge/`, {
+        notes: "Acknowledged in Advanced Alert Center.",
+      });
       if (selected?.id === id) await reloadSelected(id);
-      else fetchAlerts();
+      else await Promise.all([fetchAlerts(), refreshAlarms()]);
     } catch (err: any) {
       setActionError(err.response?.data?.message || "Could not acknowledge alert.");
     }
@@ -123,144 +200,408 @@ export default function AlertsPage() {
     }
   };
 
+  const isSnoozedNow = Boolean(snoozedUntil && Date.now() < snoozedUntil);
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="relative min-w-[240px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search Alert ID, Patient ID, Scan ID..."
-            aria-label="Search alerts"
-            className="min-h-[42px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm"
-          />
+      {/* Classification Summary & Smart Audio Alarm Panel */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-emerald-800">
+            <span>Green &ndash; Normal Dose</span>
+            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-emerald-900">{normalScansCount}</div>
+          <div className="mt-1 text-xs text-emerald-700">Within DRL &mdash; silent (no alarm)</div>
         </div>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          aria-label="Filter by alert category"
-          className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
-        >
-          <option value="">All Categories</option>
-          <option value="WARNING">Warning</option>
-          <option value="CRITICAL">Critical</option>
-        </select>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          aria-label="Filter by alert status"
-          className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
-        >
-          <option value="">All Statuses</option>
-          <option value="NEW">New</option>
-          <option value="UNDER_REVIEW">Under Review</option>
-          <option value="REVIEWED">Reviewed</option>
-          <option value="CLOSED">Closed</option>
-        </select>
+
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-amber-900">
+            <span>Yellow &ndash; Warning</span>
+            <BellRing className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-amber-950">{warningCount}</div>
+          <div className="mt-1 text-xs text-amber-800">
+            Active unacknowledged &bull; short chime
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-rose-800">
+            <span>Red &ndash; Critical</span>
+            <ShieldAlert
+              className={`h-4 w-4 ${isRinging ? "animate-pulse" : ""}`}
+              aria-hidden="true"
+            />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-rose-900">{criticalCount}</div>
+          <div className="mt-1 text-xs text-rose-700">
+            Repeating alarm until ack / mute
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-[#0F2942]">
+            <span>Audio Alarm Controls</span>
+            {muted ? (
+              <VolumeX className="h-4 w-4 text-slate-500" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-[#1D6FA5]" aria-hidden="true" />
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+            >
+              {muted ? "Unmute" : "Mute"}
+            </button>
+            <button
+              type="button"
+              onClick={() => snoozeAll(alarmCfg.snooze_minutes || 5)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+            >
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              <span>Snooze {alarmCfg.snooze_minutes || 5}m</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => testSound("WARNING")}
+              className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Test Warning
+            </button>
+            <button
+              type="button"
+              onClick={() => testSound("CRITICAL")}
+              className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+            >
+              Test Critical
+            </button>
+          </div>
+          <div className="mt-2 text-[11px] text-slate-500">
+            Status:{" "}
+            <strong>
+              {!alarmCfg.enabled
+                ? "Disabled in Settings"
+                : muted
+                ? "Muted (alerts preserved)"
+                : isSnoozedNow
+                ? "Snoozed"
+                : isRinging
+                ? "Ringing Critical Alarm"
+                : "Armed & Monitoring"}
+            </strong>{" "}
+            &bull; Vol {Math.round((alarmCfg.volume ?? 0.75) * 100)}%
+          </div>
+        </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="table-wrapper" tabIndex={0} role="region" aria-label="Radiation dose alerts">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-[#0F2942] text-xs uppercase text-white">
-              <tr>
-                <th className="px-4 py-3">Alert ID</th>
-                <th className="px-4 py-3">Patient / Scan</th>
-                <th className="px-4 py-3">Recorded vs Reference</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">Review Status</th>
-                <th className="px-4 py-3">Assigned Staff</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={7} className="p-6 text-center text-slate-500">
-                    Loading alerts...
-                  </td>
-                </tr>
-              ) : alerts.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="p-6 text-center text-slate-500">
-                    No dose review alerts match the current filters.
-                  </td>
-                </tr>
-              ) : (
-                alerts.map((a) => {
-                  const activeAssign = (a.assignments || []).find((x) => x.is_active);
-                  return (
-                    <tr key={a.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-semibold text-[#0F2942]">
-                        <div>{a.alert_id}</div>
-                        <div className="text-xs font-normal text-slate-500">
-                          {new Date(a.created_at).toLocaleDateString()}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-medium">
-                          {a.patient_code} — {a.scan_code}
-                        </div>
-                        <div className="text-xs text-slate-500">{a.scan_type}</div>
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        <div>
-                          CTDIvol: <strong>{a.recorded_ctdivol}</strong> / {a.reference_ctdivol || "N/A"} mGy{" "}
-                          {a.ctdivol_status && <span className="font-semibold text-slate-600">({a.ctdivol_status})</span>}
-                        </div>
-                        <div>
-                          DLP: <strong className="text-[#1D6FA5]">{a.recorded_dlp}</strong> /{" "}
-                          {a.reference_dlp || "N/A"} mGy·cm{" "}
-                          {a.dlp_status && <span className="font-semibold text-slate-600">({a.dlp_status})</span>}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge value={a.category} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge value={a.status_label || a.status} />
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">
-                        <div>{activeAssign?.assigned_doctor_name || "Unassigned"}</div>
-                        {a.reviewed_by_name && (
-                          <div className="text-[11px] text-slate-500">Reviewed: {a.reviewed_by_name}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {canAck && a.status === "OPEN" && (
-                            <button
-                              type="button"
-                              onClick={() => handleAcknowledge(a.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-sky-100"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                              <span>Acknowledge</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActionError("");
-                              setSelected(a);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-[#1D6FA5] hover:bg-slate-100"
-                          >
-                            <MessageSquarePlus className="h-3.5 w-3.5" />
-                            <span>Review</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+      {/* Filters & Mode Toggle */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-[#F4F6F8] p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode("alerts")}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                viewMode === "alerts"
+                  ? "bg-[#0F2942] text-white"
+                  : "text-slate-700 hover:bg-white"
+              }`}
+            >
+              Alerts &amp; Clinical Review ({alerts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("events")}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                viewMode === "events"
+                  ? "bg-[#0F2942] text-white"
+                  : "text-slate-700 hover:bg-white"
+              }`}
+            >
+              Alarm Events &amp; Acknowledgments ({alarmEvents.length})
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSearch("");
+              setCategory("");
+              setStatusFilter("");
+              setDepartmentFilter("");
+              setScannerFilter("");
+              setDateFrom("");
+              setDateTo("");
+            }}
+            className="text-xs font-semibold text-[#1D6FA5] hover:underline"
+          >
+            Reset Filters
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="relative lg:col-span-2">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search Patient ID, Alert ID, Scan ID..."
+              aria-label="Search alerts by Patient ID or Alert ID"
+              className="min-h-[42px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-sm"
+            />
+          </div>
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            aria-label="Filter by dose classification"
+            className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+          >
+            <option value="">All Classifications</option>
+            <option value="WARNING">Yellow - Warning</option>
+            <option value="CRITICAL">Red - Critical</option>
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter by alert status"
+            className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+          >
+            <option value="">All Statuses</option>
+            <option value="NEW">New</option>
+            <option value="ACKNOWLEDGED">Acknowledged</option>
+            <option value="UNDER_REVIEW">Under Review</option>
+            <option value="REVIEWED">Reviewed</option>
+            <option value="CLOSED">Closed</option>
+          </select>
+          <select
+            value={departmentFilter}
+            onChange={(e) => setDepartmentFilter(e.target.value)}
+            aria-label="Filter by department"
+            className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+          >
+            <option value="">All Departments</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={scannerFilter}
+            onChange={(e) => setScannerFilter(e.target.value)}
+            aria-label="Filter by CT scanner"
+            className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm"
+          >
+            <option value="">All Scanners</option>
+            {scanners.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.scanner_code} &mdash; {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <label className="flex items-center gap-2">
+            <span className="font-medium">Scan Date From:</span>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-800"
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="font-medium">To:</span>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-800"
+            />
+          </label>
         </div>
       </div>
+
+      {viewMode === "alerts" ? (
+        <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Radiation dose alerts">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#0F2942] text-xs uppercase text-white">
+                <tr>
+                  <th className="px-4 py-3">Alert ID &amp; Created</th>
+                  <th className="px-4 py-3">Patient / Scanner / Scan</th>
+                  <th className="px-4 py-3">CTDIvol &amp; DLP vs Ref</th>
+                  <th className="px-4 py-3">Classification</th>
+                  <th className="px-4 py-3">Status &amp; Acknowledgment</th>
+                  <th className="px-4 py-3">Assigned Staff</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-slate-500">
+                      Loading alerts...
+                    </td>
+                  </tr>
+                ) : alerts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-slate-500">
+                      No dose review alerts match the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  alerts.map((a) => {
+                    const activeAssign = (a.assignments || []).find((x) => x.is_active);
+                    const needsAck = a.status === "OPEN" || a.status === "NEW";
+                    return (
+                      <tr key={a.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 font-semibold text-[#0F2942]">
+                          <div>{a.alert_id}</div>
+                          <div className="text-xs font-normal text-slate-500">
+                            {new Date(a.created_at).toLocaleString()}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[#0F2942]">
+                            {a.patient_code} &bull; {a.scan_code}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            {a.scanner_code || a.scanner_name} ({a.department_name || "Radiology"})
+                          </div>
+                          <div className="text-xs text-slate-500">{a.scan_type}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <div>
+                            CTDIvol: <strong>{a.recorded_ctdivol}</strong> / {a.reference_ctdivol || "N/A"} mGy{" "}
+                            {a.ctdivol_status && (
+                              <span className="font-semibold text-slate-600">({a.ctdivol_status})</span>
+                            )}
+                          </div>
+                          <div>
+                            DLP: <strong className="text-[#1D6FA5]">{a.recorded_dlp}</strong> /{" "}
+                            {a.reference_dlp || "N/A"} mGy·cm{" "}
+                            {a.dlp_status && (
+                              <span className="font-semibold text-slate-600">({a.dlp_status})</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge value={a.category} />
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <StatusBadge value={a.status_label || a.status} />
+                          {a.acknowledged_by_name && (
+                            <div className="mt-1 text-[11px] text-slate-600">
+                              Ack: <strong>{a.acknowledged_by_name}</strong>
+                              {a.acknowledged_at
+                                ? ` (${new Date(a.acknowledged_at).toLocaleString()})`
+                                : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-700">
+                          <div>{activeAssign?.assigned_doctor_name || "Unassigned"}</div>
+                          {a.reviewed_by_name && (
+                            <div className="text-[11px] text-slate-500">
+                              Reviewed: {a.reviewed_by_name}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canAck && needsAck && (
+                              <button
+                                type="button"
+                                onClick={() => handleAcknowledge(a.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-sky-100"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Acknowledge</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActionError("");
+                                setSelected(a);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-[#1D6FA5] hover:bg-slate-100"
+                            >
+                              <MessageSquarePlus className="h-3.5 w-3.5" />
+                              <span>Review</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Alarm event log">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#0F2942] text-xs uppercase text-white">
+                <tr>
+                  <th className="px-4 py-3">Timestamp</th>
+                  <th className="px-4 py-3">Event Type</th>
+                  <th className="px-4 py-3">Severity</th>
+                  <th className="px-4 py-3">Alert / Patient / Scanner</th>
+                  <th className="px-4 py-3">Staff Actor</th>
+                  <th className="px-4 py-3">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {alarmEvents.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-slate-500">
+                      No alarm events recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  alarmEvents.map((ev) => (
+                    <tr key={ev.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {new Date(ev.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-[#0F2942]">
+                        {ev.event_type.replaceAll("_", " ")}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge value={ev.severity} />
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        {ev.alert_code ? (
+                          <div>
+                            <strong>{ev.alert_code}</strong> &bull; {ev.patient_code} &bull;{" "}
+                            {ev.scanner_code}
+                          </div>
+                        ) : (
+                          <span>System Audio Test</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        {ev.actor_name}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{ev.details}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <ModalDialog
         open={Boolean(selected)}
@@ -282,12 +623,15 @@ export default function AlertsPage() {
                 <div className="font-semibold text-[#0F2942]">
                   {selected.patient_code} / {selected.scan_code}
                 </div>
+                <div className="text-[11px] text-slate-500">
+                  {selected.scanner_code || selected.scanner_name}
+                </div>
               </div>
               <div>
                 <div className="text-xs text-slate-500">Category / Status</div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   <StatusBadge value={selected.category} />
-                  <StatusBadge value={selected.status} />
+                  <StatusBadge value={selected.status_label || selected.status} />
                 </div>
               </div>
               <div>
@@ -304,9 +648,23 @@ export default function AlertsPage() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
-              <strong className="text-[#0F2942]">Trigger Criteria: </strong>
-              {selected.trigger_reason}
+            <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 p-3 text-xs text-slate-700 sm:grid-cols-2">
+              <div>
+                <strong className="text-[#0F2942]">Alert Created: </strong>
+                {new Date(selected.created_at).toLocaleString()}
+              </div>
+              <div>
+                <strong className="text-[#0F2942]">Acknowledged: </strong>
+                {selected.acknowledged_by_name
+                  ? `${selected.acknowledged_by_name} (${new Date(
+                      selected.acknowledged_at || ""
+                    ).toLocaleString()})`
+                  : "Pending acknowledgment"}
+              </div>
+              <div className="sm:col-span-2">
+                <strong className="text-[#0F2942]">Trigger Criteria: </strong>
+                {selected.trigger_reason}
+              </div>
             </div>
 
             <div>
@@ -334,7 +692,7 @@ export default function AlertsPage() {
               </div>
             </div>
 
-                {canReviewOrClose && (
+            {canReviewOrClose && (
               <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-4 sm:grid-cols-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 sm:col-span-2">
                   <span className="text-xs font-semibold text-[#0F2942]">
@@ -451,4 +809,3 @@ export default function AlertsPage() {
     </div>
   );
 }
-

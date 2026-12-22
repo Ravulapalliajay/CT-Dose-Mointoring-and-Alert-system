@@ -155,3 +155,49 @@ class ClinicalReview(models.Model):
     def __str__(self):
         return f"Review on {self.alert.alert_id} by {self.reviewer}"
 
+
+class AlarmEvent(models.Model):
+    class EventType(models.TextChoices):
+        TRIGGERED = "TRIGGERED", "Alarm Triggered"
+        WARNING_PLAYED = "WARNING_PLAYED", "Warning Chime Played"
+        CRITICAL_PLAYED = "CRITICAL_PLAYED", "Critical Alarm Played"
+        MUTED = "MUTED", "Alarm Muted"
+        UNMUTED = "UNMUTED", "Alarm Unmuted"
+        SNOOZED = "SNOOZED", "Alarm Snoozed"
+        ACKNOWLEDGED = "ACKNOWLEDGED", "Alarm Acknowledged"
+        TEST_SOUND = "TEST_SOUND", "Alarm Sound Tested"
+
+    alert = models.ForeignKey(
+        DoseAlert,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="alarm_events",
+    )
+    event_type = models.CharField(
+        max_length=24, choices=EventType.choices, db_index=True
+    )
+    severity = models.CharField(
+        max_length=20,
+        choices=DoseAlert.Category.choices,
+        default=DoseAlert.Category.WARNING,
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="alarm_events",
+    )
+    snoozed_until = models.DateTimeField(null=True, blank=True)
+    details = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        target = self.alert.alert_id if self.alert else "SYSTEM_TEST"
+        return f"{self.event_type} ({self.severity}) - {target}"
+
+

@@ -272,6 +272,28 @@ class DepartmentViewSet(viewsets.ModelViewSet):
     filterset_fields = ["hospital", "is_active"]
     search_fields = ["name", "code"]
 
+    def perform_create(self, serializer):
+        dept = serializer.save()
+        log_audit(
+            actor=self.request.user,
+            action="CREATE_DEPARTMENT",
+            model_name="Department",
+            object_id=dept.id,
+            summary=f"Created department {dept.name} ({dept.code}).",
+            request=self.request,
+        )
+
+    def perform_update(self, serializer):
+        dept = serializer.save()
+        log_audit(
+            actor=self.request.user,
+            action="UPDATE_DEPARTMENT",
+            model_name="Department",
+            object_id=dept.id,
+            summary=f"Updated department {dept.name} ({dept.code}).",
+            request=self.request,
+        )
+
 
 class DoctorViewSet(viewsets.ModelViewSet):
     queryset = Doctor.objects.select_related("hospital", "department", "user").all()
@@ -313,6 +335,23 @@ class SettingsView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+        incoming_audio = request.data.get("audio_alarm_settings")
+        if isinstance(incoming_audio, dict):
+            prev_audio = dict(hospital.audio_alarm_settings or {})
+            vol = float(incoming_audio.get("volume", prev_audio.get("volume", 0.75)))
+            snooze_m = int(incoming_audio.get("snooze_minutes", prev_audio.get("snooze_minutes", 5)))
+            repeat_s = int(incoming_audio.get("critical_repeat_seconds", prev_audio.get("critical_repeat_seconds", 4)))
+            if vol < 0 or vol > 1:
+                return Response(
+                    {"detail": "Audio alarm volume must be between 0.0 and 1.0."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if snooze_m < 1 or repeat_s < 1:
+                return Response(
+                    {"detail": "Snooze minutes and critical repeat interval must be at least 1."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         serializer = HospitalSerializer(hospital, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         updated = serializer.save()
@@ -348,12 +387,14 @@ class SettingsView(APIView):
                 "security_settings": prev.get("security_settings"),
                 "report_settings": prev.get("report_settings"),
                 "dose_threshold_settings": prev.get("dose_threshold_settings"),
+                "audio_alarm_settings": prev.get("audio_alarm_settings"),
             },
             new_values={
                 "notification_settings": updated.notification_settings,
                 "security_settings": updated.security_settings,
                 "report_settings": updated.report_settings,
                 "dose_threshold_settings": updated.dose_threshold_settings,
+                "audio_alarm_settings": updated.audio_alarm_settings,
             },
             reason=request.data.get("reason", "Administrative configuration update"),
             request=request,

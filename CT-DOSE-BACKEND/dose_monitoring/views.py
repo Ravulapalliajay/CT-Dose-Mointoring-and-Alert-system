@@ -573,3 +573,176 @@ class VATrackCSVImportView(APIView):
         return Response(summary, status=status.HTTP_201_CREATED)
 
 
+class AITrendAnalysisView(APIView):
+    """
+    GET /api/dose/ai-trends/
+    Statistical outlier & protocol trend analysis across CTDIvol and DLP.
+    Provides quality-review explanations without automated diagnosis or scan changes.
+    """
+
+    permission_classes = [IsActiveAuthenticated]
+
+    def get(self, request):
+        import statistics
+
+        scans_qs = _scope_scans_for_user(
+            CTScan.objects.select_related("patient", "scanner", "protocol", "department").all(),
+            request.user,
+            request.query_params,
+        ).order_by("scan_date", "id")
+
+        scans = list(scans_qs)
+        by_type = defaultdict(list)
+        by_protocol = defaultdict(list)
+        by_month = defaultdict(list)
+
+        for s in scans:
+            by_type[s.scan_type or "Unspecified"].append(s)
+            proto_key = (s.protocol.name if s.protocol else s.protocol_name) or s.scan_type or "Standard Protocol"
+            by_protocol[(proto_key, s.scan_type)].append(s)
+            by_month[s.scan_date.strftime("%Y-%m")].append(s)
+
+        # Compute baseline statistics per scan type
+        type_stats = {}
+        for stype, items in by_type.items():
+            ctdis = [float(x.ctdivol) for x in items]
+            dlps = [float(x.dlp) for x in items]
+            type_stats[stype] = {
+                "ctdi_mean": statistics.mean(ctdis),
+                "ctdi_std": statistics.stdev(ctdis) if len(ctdis) > 1 else 0.0,
+                "dlp_mean": statistics.mean(dlps),
+                "dlp_std": statistics.stdev(dlps) if len(dlps) > 1 else 0.0,
+            }
+
+        outliers = []
+        outlier_ids = set()
+        for s in scans:
+            st = type_stats[s.scan_type or "Unspecified"]
+            ctdi = float(s.ctdivol)
+            dlp = float(s.dlp)
+            ctdi_z = (ctdi - st["ctdi_mean"]) / st["ctdi_std"] if st["ctdi_std"] > 0 else 0.0
+            dlp_z = (dlp - st["dlp_mean"]) / st["dlp_std"] if st["dlp_std"] > 0 else 0.0
+            is_stat_outlier = ctdi_z >= 1.5 or dlp_z >= 1.5
+            is_drl_flag = s.dose_classification in ("WARNING", "CRITICAL")
+
+            if is_stat_outlier or is_drl_flag:
+                outlier_ids.add(s.id)
+                reasons = []
+                if ctdi_z >= 1.5:
+                    reasons.append(f"CTDIvol ({ctdi:.2f} mGy) is +{ctdi_z:.2f} SD above cohort mean ({st['ctdi_mean']:.2f} mGy)")
+                if dlp_z >= 1.5:
+                    reasons.append(f"DLP ({dlp:.2f} mGy·cm) is +{dlp_z:.2f} SD above cohort mean ({st['dlp_mean']:.2f} mGy·cm)")
+                if is_drl_flag:
+                    reasons.append(f"Classified {s.dose_classification} against applicable DRL")
+
+                if s.dose_classification == "CRITICAL" or ctdi_z >= 2.0 or dlp_z >= 2.0:
+                    rec = (
+                        "Recommend medical physicist & lead radiologist quality review: verify scan length "
+                        "coverage, patient positioning/centering, and automatic exposure control (AEC) settings."
+                    )
+                else:
+                    rec = (
+                        "Recommend routine protocol audit: check if multi-phase acquisition or large habitus "
+                        "clinically explains elevated exposure indices."
+                    )
+
+                outliers.append(
+                    {
+                        "id": s.id,
+                        "scan_id": s.scan_id,
+                        "patient_code": s.patient.patient_id,
+                        "scanner_code": s.scanner.scanner_code,
+                        "scanner_name": s.scanner.name,
+                        "scan_date": s.scan_date.isoformat(),
+                        "scan_type": s.scan_type,
+                        "protocol_name": (s.protocol.name if s.protocol else s.protocol_name) or "Standard",
+                        "ctdivol": round(ctdi, 2),
+                        "dlp": round(dlp, 2),
+                        "cohort_avg_ctdivol": round(st["ctdi_mean"], 2),
+                        "cohort_avg_dlp": round(st["dlp_mean"], 2),
+                        "ctdi_zscore": round(ctdi_z, 2),
+                        "dlp_zscore": round(dlp_z, 2),
+                        "dose_classification": s.dose_classification,
+                        "explanation": "; ".join(reasons) + ".",
+                        "review_recommendation": rec,
+                    }
+                )
+
+        outliers.sort(key=lambda x: max(x["ctdi_zscore"], x["dlp_zscore"]), reverse=True)
+
+        protocol_comparisons = []
+        for (proto_name, stype), items in by_protocol.items():
+            ctdis = [float(x.ctdivol) for x in items]
+            dlps = [float(x.dlp) for x in items]
+            out_cnt = sum(1 for x in items if x.id in outlier_ids)
+            protocol_comparisons.append(
+                {
+                    "protocol_name": proto_name,
+                    "scan_type": stype,
+                    "scan_count": len(items),
+                    "avg_ctdivol": round(statistics.mean(ctdis), 2),
+                    "avg_dlp": round(statistics.mean(dlps), 2),
+                    "max_ctdivol": round(max(ctdis), 2),
+                    "max_dlp": round(max(dlps), 2),
+                    "outlier_count": out_cnt,
+                }
+            )
+        protocol_comparisons.sort(key=lambda x: x["avg_dlp"], reverse=True)
+
+        monthly_trends = []
+        for month, items in sorted(by_month.items()):
+            ctdis = [float(x.ctdivol) for x in items]
+            dlps = [float(x.dlp) for x in items]
+            monthly_trends.append(
+                {
+                    "month": month,
+                    "scan_count": len(items),
+                    "avg_ctdivol": round(statistics.mean(ctdis), 2),
+                    "avg_dlp": round(statistics.mean(dlps), 2),
+                    "outlier_count": sum(1 for x in items if x.id in outlier_ids),
+                }
+            )
+
+        insights = []
+        if protocol_comparisons:
+            top_p = protocol_comparisons[0]
+            insights.append(
+                f"Highest mean DLP protocol is '{top_p['protocol_name']}' ({top_p['scan_type']}) at "
+                f"{top_p['avg_dlp']} mGy·cm across {top_p['scan_count']} scans."
+            )
+        if len(monthly_trends) >= 2:
+            prev_m, curr_m = monthly_trends[-2], monthly_trends[-1]
+            diff = curr_m["avg_dlp"] - prev_m["avg_dlp"]
+            direction = "increased" if diff > 0 else "decreased"
+            insights.append(
+                f"Monthly mean DLP {direction} by {abs(diff):.2f} mGy·cm from {prev_m['month']} "
+                f"({prev_m['avg_dlp']}) to {curr_m['month']} ({curr_m['avg_dlp']})."
+            )
+        if outliers:
+            insights.append(
+                f"Detected {len(outliers)} scan(s) showing elevated z-scores (>= +1.5 SD) or DRL exceedance "
+                f"warranting clinical quality review."
+            )
+        else:
+            insights.append("No statistical dose outliers detected across the selected scope.")
+
+        return Response(
+            {
+                "summary": {
+                    "analyzed_scans": len(scans),
+                    "outlier_count": len(outliers),
+                    "protocol_count": len(protocol_comparisons),
+                    "months_analyzed": len(monthly_trends),
+                },
+                "insights": insights,
+                "monthly_trends": monthly_trends,
+                "protocol_comparisons": protocol_comparisons[:20],
+                "outliers": outliers[:50],
+                "safety_disclaimer": (
+                    "Decision-support statistical analysis only: outliers indicate potential optimization "
+                    "opportunities for qualified staff review and never diagnose patients or alter scan settings automatically."
+                ),
+            }
+        )
+
+

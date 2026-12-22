@@ -57,6 +57,17 @@ def default_dose_threshold_settings():
     }
 
 
+def default_audio_alarm_settings():
+    return {
+        "enabled": True,
+        "volume": 0.75,
+        "play_on_warning": True,
+        "play_on_critical": True,
+        "critical_repeat_seconds": 4,
+        "snooze_minutes": 5,
+    }
+
+
 class Hospital(models.Model):
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=32, unique=True)
@@ -70,6 +81,7 @@ class Hospital(models.Model):
     security_settings = models.JSONField(default=default_hospital_security_settings)
     report_settings = models.JSONField(default=default_hospital_report_settings)
     dose_threshold_settings = models.JSONField(default=default_dose_threshold_settings)
+    audio_alarm_settings = models.JSONField(default=default_audio_alarm_settings)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

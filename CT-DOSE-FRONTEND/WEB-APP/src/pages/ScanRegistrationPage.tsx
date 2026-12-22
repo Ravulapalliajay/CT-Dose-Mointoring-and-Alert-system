@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import { useAlarm } from "../context/AlarmContext";
 import api from "../services/api";
 import StatusBadge from "../components/StatusBadge";
 import { CTScan, CTScanner, Doctor, Patient, ScanProtocol } from "../types";
 
 export default function ScanRegistrationPage() {
+  const { refreshAlarms } = useAlarm();
   const [patients, setPatients] = useState<Patient[]>([]);
   const [scanners, setScanners] = useState<CTScanner[]>([]);
   const [protocols, setProtocols] = useState<ScanProtocol[]>([]);
@@ -116,6 +118,7 @@ export default function ScanRegistrationPage() {
 
       const res = await api.post<CTScan>("/scans/", payload);
       setCreatedScan(res.data);
+      refreshAlarms();
     } catch (err: any) {
       const details = err.response?.data?.details;
       const msg =

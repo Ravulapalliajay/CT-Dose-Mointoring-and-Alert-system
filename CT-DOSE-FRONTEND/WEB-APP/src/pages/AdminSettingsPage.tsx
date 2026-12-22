@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Save, ShieldCheck } from "lucide-react";
+import { Plus, Save, ShieldCheck, Volume2 } from "lucide-react";
+import { useAlarm } from "../context/AlarmContext";
 import api from "../services/api";
 import ModalDialog from "../components/ModalDialog";
 import {
   CTScanner,
+  Department,
   DoseReferenceLevel,
   HospitalSettings,
   ScanProtocol,
@@ -21,16 +23,19 @@ interface AuditEntry {
 }
 
 const TABS = [
-  { id: "hospital", label: "Hospital & Preferences" },
+  { id: "hospital", label: "Hospital, Audio Alarm & Policies" },
   { id: "drls", label: "Reference Dose Levels (DRLs)" },
+  { id: "departments", label: "Departments" },
   { id: "users", label: "Users & Roles" },
   { id: "scanners", label: "Scanners & Protocols" },
   { id: "audit", label: "Audit Trail" },
 ];
 
 export default function AdminSettingsPage() {
+  const { testSound, refreshAlarms } = useAlarm();
   const [tab, setTab] = useState("hospital");
   const [hospital, setHospital] = useState<HospitalSettings | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [scanners, setScanners] = useState<CTScanner[]>([]);
   const [protocols, setProtocols] = useState<ScanProtocol[]>([]);
@@ -38,6 +43,7 @@ export default function AdminSettingsPage() {
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [deptForm, setDeptForm] = useState({ name: "", code: "", floor_or_wing: "" });
 
   const [userModal, setUserModal] = useState(false);
   const [userForm, setUserForm] = useState({
@@ -90,8 +96,9 @@ export default function AdminSettingsPage() {
   });
 
   const loadAll = useCallback(async () => {
-    const [hRes, uRes, sRes, pRes, drlRes, audRes] = await Promise.all([
+    const [hRes, deptRes, uRes, sRes, pRes, drlRes, audRes] = await Promise.all([
       api.get("/settings/"),
+      api.get("/departments/", { params: { page_size: 100 } }),
       api.get("/users/", { params: { page_size: 100 } }),
       api.get("/scanners/", { params: { page_size: 100 } }),
       api.get("/protocols/", { params: { page_size: 100 } }),
@@ -99,6 +106,7 @@ export default function AdminSettingsPage() {
       api.get("/audit-logs/", { params: { page_size: 50 } }),
     ]);
     setHospital(hRes.data);
+    setDepartments(deptRes.data.results || []);
     setUsers(uRes.data.results || []);
     setScanners(sRes.data.results || []);
     setProtocols(pRes.data.results || []);
@@ -121,10 +129,27 @@ export default function AdminSettingsPage() {
         reason: "Administrative settings update",
       });
       setHospital(res.data);
-      setStatusMsg("Hospital settings, notification preferences, and security policies saved.");
-      loadAll();
+      setStatusMsg("Hospital settings, audio alarm controls, and security policies saved.");
+      await Promise.all([loadAll(), refreshAlarms()]);
     } catch {
       setErrorMsg("Failed to save hospital settings.");
+    }
+  };
+
+  const handleAddDepartment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg("");
+    setStatusMsg("");
+    try {
+      await api.post("/departments/", {
+        ...deptForm,
+        hospital: hospital?.id,
+      });
+      setDeptForm({ name: "", code: "", floor_or_wing: "" });
+      setStatusMsg("Department created and audited.");
+      loadAll();
+    } catch {
+      setErrorMsg("Could not add department (ensure code is unique).");
     }
   };
 
@@ -458,6 +483,165 @@ export default function AdminSettingsPage() {
                 />
               </div>
             </div>
+            <p className="mt-2 font-medium text-amber-900">
+              Note: Exceeding a configured Diagnostic Reference Level (DRL) signals the need for clinical and technical review; it is not proof of patient injury or an unsafe examination.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-xs text-[#0F2942]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold">
+                <Volume2 className="h-4 w-4 text-[#1D6FA5]" aria-hidden="true" />
+                <span>Smart Audio Alarm System Configuration</span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => testSound("WARNING")}
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  Test Warning Chime
+                </button>
+                <button
+                  type="button"
+                  onClick={() => testSound("CRITICAL")}
+                  className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 font-semibold text-rose-800 hover:bg-rose-100"
+                >
+                  Test Critical Alarm
+                </button>
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={hospital.audio_alarm_settings?.enabled ?? true}
+                    onChange={(e) =>
+                      setHospital({
+                        ...hospital,
+                        audio_alarm_settings: {
+                          ...(hospital.audio_alarm_settings || {
+                            enabled: true,
+                            volume: 0.75,
+                            play_on_warning: true,
+                            play_on_critical: true,
+                            critical_repeat_seconds: 4,
+                            snooze_minutes: 5,
+                          }),
+                          enabled: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#1D6FA5]"
+                  />
+                  <span>Enable Audio Alarms</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={hospital.audio_alarm_settings?.play_on_warning ?? true}
+                    onChange={(e) =>
+                      setHospital({
+                        ...hospital,
+                        audio_alarm_settings: {
+                          ...(hospital.audio_alarm_settings || {
+                            enabled: true,
+                            volume: 0.75,
+                            play_on_warning: true,
+                            play_on_critical: true,
+                            critical_repeat_seconds: 4,
+                            snooze_minutes: 5,
+                          }),
+                          play_on_warning: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#1D6FA5]"
+                  />
+                  <span>Play Yellow Warning Chime</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={hospital.audio_alarm_settings?.play_on_critical ?? true}
+                    onChange={(e) =>
+                      setHospital({
+                        ...hospital,
+                        audio_alarm_settings: {
+                          ...(hospital.audio_alarm_settings || {
+                            enabled: true,
+                            volume: 0.75,
+                            play_on_warning: true,
+                            play_on_critical: true,
+                            critical_repeat_seconds: 4,
+                            snooze_minutes: 5,
+                          }),
+                          play_on_critical: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#1D6FA5]"
+                  />
+                  <span>Repeat Red Critical Alarm</span>
+                </label>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">
+                  Alarm Volume ({Math.round((hospital.audio_alarm_settings?.volume ?? 0.75) * 100)}%)
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={hospital.audio_alarm_settings?.volume ?? 0.75}
+                  onChange={(e) =>
+                    setHospital({
+                      ...hospital,
+                      audio_alarm_settings: {
+                        ...(hospital.audio_alarm_settings || {
+                          enabled: true,
+                          volume: 0.75,
+                          play_on_warning: true,
+                          play_on_critical: true,
+                          critical_repeat_seconds: 4,
+                          snooze_minutes: 5,
+                        }),
+                        volume: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full accent-[#1D6FA5]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Default Snooze (Minutes)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="60"
+                  value={hospital.audio_alarm_settings?.snooze_minutes ?? 5}
+                  onChange={(e) =>
+                    setHospital({
+                      ...hospital,
+                      audio_alarm_settings: {
+                        ...(hospital.audio_alarm_settings || {
+                          enabled: true,
+                          volume: 0.75,
+                          play_on_warning: true,
+                          play_on_critical: true,
+                          critical_repeat_seconds: 4,
+                          snooze_minutes: 5,
+                        }),
+                        snooze_minutes: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-sky-300 bg-white px-3 text-sm"
+                />
+              </div>
+            </div>
           </div>
 
           <button
@@ -468,6 +652,61 @@ export default function AdminSettingsPage() {
             <span>Save Settings</span>
           </button>
         </form>
+      )}
+
+      {tab === "departments" && (
+        <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-base font-bold text-[#0F2942]">Hospital Department Management</h2>
+          <form onSubmit={handleAddDepartment} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <input
+              required
+              placeholder="Department Name (e.g. Pediatric Radiology)"
+              value={deptForm.name}
+              onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
+              className="min-h-[40px] rounded-lg border border-slate-300 px-3 text-sm sm:col-span-2"
+            />
+            <input
+              required
+              placeholder="Code (e.g. PRAD)"
+              value={deptForm.code}
+              onChange={(e) => setDeptForm({ ...deptForm, code: e.target.value })}
+              className="min-h-[40px] rounded-lg border border-slate-300 px-3 text-sm"
+            />
+            <button
+              type="submit"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg bg-[#1D6FA5] px-4 text-xs font-semibold text-white hover:bg-[#0F2942]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Department</span>
+            </button>
+          </form>
+          <div className="table-wrapper" tabIndex={0}>
+            <table className="w-full text-left text-sm">
+              <thead className="bg-[#0F2942] text-xs uppercase text-white">
+                <tr>
+                  <th className="px-3 py-2.5">Code</th>
+                  <th className="px-3 py-2.5">Department Name</th>
+                  <th className="px-3 py-2.5">Floor / Wing</th>
+                  <th className="px-3 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {departments.map((d) => (
+                  <tr key={d.id}>
+                    <td className="px-3 py-2.5 font-semibold text-[#0F2942]">{d.code}</td>
+                    <td className="px-3 py-2.5">{d.name}</td>
+                    <td className="px-3 py-2.5 text-slate-600">{d.floor_or_wing || "-"}</td>
+                    <td className="px-3 py-2.5">
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                        {d.is_active ? "Active" : "Inactive"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
 
       {tab === "drls" && (

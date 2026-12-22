@@ -1,7 +1,8 @@
 from django.utils import timezone
+from audit.utils import log_audit
 from dose_monitoring.services import evaluate_dose_against_drl
 from notifications.services import dispatch_alert_notifications
-from .models import AlertAssignment, DoseAlert
+from .models import AlarmEvent, AlertAssignment, DoseAlert
 
 
 def evaluate_and_sync_scan_alert(scan, actor=None, send_notifications: bool = True):
@@ -81,6 +82,31 @@ def evaluate_and_sync_scan_alert(scan, actor=None, send_notifications: bool = Tr
                 assigned_by=actor,
                 notes="Automatically assigned to referring doctor for dose review.",
             )
+        AlarmEvent.objects.create(
+            alert=alert,
+            event_type=AlarmEvent.EventType.TRIGGERED,
+            severity=alert.category,
+            actor=actor,
+            details=(
+                f"Automated {alert.category} dose alarm triggered for {scan.patient.patient_id} "
+                f"on {scan.scanner.scanner_code} ({scan.scan_type}: CTDIvol={scan.ctdivol} mGy, DLP={scan.dlp} mGy*cm)."
+            ),
+        )
+        log_audit(
+            actor=actor,
+            action="GENERATE_ALERT",
+            model_name="DoseAlert",
+            object_id=alert.alert_id,
+            summary=(
+                f"Generated {alert.category} alert {alert.alert_id} for {scan.patient.patient_id} "
+                f"({scan.scan_id} on {scan.scanner.scanner_code})."
+            ),
+            new_values={
+                "category": alert.category,
+                "ctdivol": str(scan.ctdivol),
+                "dlp": str(scan.dlp),
+            },
+        )
         is_new = True
 
     if is_new and send_notifications:

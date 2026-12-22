@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Info } from "lucide-react";
+import { Info, Radio, RefreshCw } from "lucide-react";
+import { useAlarm } from "../context/AlarmContext";
 import {
   Bar,
   BarChart,
@@ -39,6 +40,9 @@ interface DoseRow {
 }
 
 export default function DoseMonitoringPage() {
+  const { refreshAlarms } = useAlarm();
+  const [liveEnabled, setLiveEnabled] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState("");
   const [doseRows, setDoseRows] = useState<DoseRow[]>([]);
   const [analytics, setAnalytics] = useState<{
     protocol_comparisons?: Array<Record<string, unknown>>;
@@ -79,11 +83,21 @@ export default function DoseMonitoringPage() {
     if (!selectedPatientId && pats.length > 0) {
       setSelectedPatientId(String(pats[0].id));
     }
+    setLastUpdated(new Date().toLocaleTimeString());
   }, [filters, selectedPatientId]);
 
   useEffect(() => {
     fetchMonitoring();
   }, [fetchMonitoring]);
+
+  useEffect(() => {
+    if (!liveEnabled) return;
+    const timer = setInterval(() => {
+      fetchMonitoring();
+      refreshAlarms();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [liveEnabled, fetchMonitoring, refreshAlarms]);
 
   useEffect(() => {
     if (!selectedPatientId) return;
@@ -94,6 +108,45 @@ export default function DoseMonitoringPage() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-2 text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold ${
+              liveEnabled
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                : "border-slate-300 bg-slate-100 text-slate-600"
+            }`}
+          >
+            <Radio
+              className={`h-3.5 w-3.5 ${liveEnabled ? "animate-pulse text-emerald-600" : ""}`}
+              aria-hidden="true"
+            />
+            <span>{liveEnabled ? "Live Dose Stream Active (10s Poll)" : "Live Stream Paused"}</span>
+          </span>
+          {lastUpdated && <span className="text-slate-500">Synced: {lastUpdated}</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLiveEnabled((p) => !p)}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {liveEnabled ? "Pause Live" : "Resume Live"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              fetchMonitoring();
+              refreshAlarms();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#1D6FA5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2942]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
       <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-[#E8F2FA] p-4 text-sm text-[#0F2942]">
         <Info className="mt-0.5 h-5 w-5 shrink-0 text-[#1D6FA5]" aria-hidden="true" />
         <div>

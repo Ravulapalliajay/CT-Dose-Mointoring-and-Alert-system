@@ -170,9 +170,9 @@ def generate_patient_dose_pdf(hospital, patient, scan_rows, generated_by: str) -
         ["Patient ID", patient.patient_id, "Hospital Reg. No.", patient.hospital_registration_number],
         ["Patient Name", patient.full_name, "Age / Sex", f"{patient.age or 'N/A'} / {patient.get_sex_display()}"],
         ["Department", patient.department.name if patient.department else "N/A", "Referring Doctor", patient.referring_doctor.full_name if patient.referring_doctor else "N/A"],
-        ["Total Scans", str(len(scan_rows)), "Cumulative Dose", f"CTDIvol: {total_ctdi:.2f} mGy | DLP: {total_dlp:.2f} mGy·cm"],
+        ["Total Scans", str(len(scan_rows)), "Cumulative Indicators", f"CTDIvol sum: {total_ctdi:.2f} mGy | DLP sum: {total_dlp:.2f} mGy·cm"],
     ]
-    summary_table = Table(summary_data, colWidths=[95, 160, 95, 160])
+    summary_table = Table(summary_data, colWidths=[95, 160, 105, 150])
     summary_table.setStyle(
         TableStyle(
             [
@@ -192,10 +192,10 @@ def generate_patient_dose_pdf(hospital, patient, scan_rows, generated_by: str) -
         [
             "Scan ID",
             "Date",
-            "Scan Type / Protocol",
+            "Scan Type / Scanner",
             "CTDIvol (mGy)\n[Ref]",
             "DLP (mGy·cm)\n[Ref]",
-            "Alert Status",
+            "Dose Class / Alert",
             "Reviewing Staff",
         ]
     ]
@@ -212,14 +212,15 @@ def generate_patient_dose_pdf(hospital, patient, scan_rows, generated_by: str) -
 
         ref_ctdi = f"{drl.ctdivol_warning}" if drl else "N/A"
         ref_dlp = f"{drl.dlp_warning}" if drl else "N/A"
+        scanner_lbl = s.scanner.scanner_code if s.scanner else "N/A"
         table_rows.append(
             [
                 s.scan_id,
                 s.scan_date.isoformat(),
-                Paragraph(f"{s.scan_type}<br/><i>{s.protocol.name if s.protocol else s.protocol_name}</i>", styles["CellText"]),
+                Paragraph(f"{s.scan_type} ({scanner_lbl})<br/><i>{s.protocol.name if s.protocol else s.protocol_name}</i>", styles["CellText"]),
                 f"{s.ctdivol}\n[{ref_ctdi}]",
                 f"{s.dlp}\n[{ref_dlp}]",
-                f"{alert.category} ({alert.status})" if alert else "NORMAL",
+                f"{s.dose_classification} / {alert.status}" if alert else s.dose_classification,
                 reviewer,
             ]
         )

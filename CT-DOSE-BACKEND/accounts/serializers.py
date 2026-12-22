@@ -21,6 +21,7 @@ class HospitalSerializer(serializers.ModelSerializer):
             "security_settings",
             "report_settings",
             "dose_threshold_settings",
+            "audio_alarm_settings",
             "created_at",
             "updated_at",
         ]
