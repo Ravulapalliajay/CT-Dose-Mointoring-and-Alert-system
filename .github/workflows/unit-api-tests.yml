@@ -54,11 +54,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run API unit tests (scans, qr_records, dose_monitoring)
+      - name: Run API unit tests (scans, alerts, qr_records, dose_monitoring)
         working-directory: CT-DOSE-BACKEND
         run: |
           mkdir -p ../test-results
-          python manage.py test scans.tests qr_records.tests dose_monitoring.tests --verbosity=2 2>&1 | tee ../test-results/unit-api-output.txt
+          python manage.py test scans.tests alerts.tests qr_records.tests dose_monitoring.tests dose_monitoring.test_doseguard_enhancements --verbosity=2 2>&1 | tee ../test-results/unit-api-output.txt
 
       - name: Publish Unit Tests summary
         if: always()

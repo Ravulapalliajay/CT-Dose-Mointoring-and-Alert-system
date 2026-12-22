@@ -1,20 +1,24 @@
 # CT Dose Monitoring and Alert System — Verified Test Results
 
-Last updated: **2026-12-18 (IST)**
+Last updated: **2026-12-22 (IST)**
 
 ## 1. Executed Test & Benchmark Summary
 
 | Suite / Category | Command | Outcome | Observed Metrics |
 |---|---|---|---|
-| **Backend Unit, API, Validation, RBAC & Dose Range Tests** | `.\.venv\Scripts\python.exe manage.py test --verbosity=2` (in `CT-DOSE-BACKEND`) | **PASSED (20/20)** | `Ran 20 tests in 122.826s`, `OK`, exit code `0` |
-| **Backend Sequential API Telemetry (inside `APITelemetryAndThroughputTests`)** | Included in `dose_monitoring.test_validation_and_load` | **PASSED** | `60 requests in 2.000s` (`30.0 req/s`, `mean=33.32ms`, `p95=110.76ms`) |
-| **Backend Concurrent Load Benchmark** | `.\.venv\Scripts\python.exe manage.py run_load_benchmark --requests 140 --concurrency 8 --json-out "..\test-results\load-benchmark.json"` | **PASSED (140/140)** | `0` errors (`0.0%`), `22.82s`, `6.14 req/s`, `min=1.38ms`, `mean=1271.23ms`, `p50=585.58ms`, `p95=3524.67ms`, `max=3967.08ms` |
-| **Web Frontend UI & Validation Tests** | `npm.cmd test` (`vitest run`, in `CT-DOSE-FRONTEND\WEB-APP`) | **PASSED (7/7)** | `Test Files 2 passed (2)`, `Tests 7 passed (7)` in `9.12s` (`App.test.tsx`: 3, `ValidationAndUI.test.tsx`: 4) |
-| **Web Frontend TypeScript + Production Build** | `npm.cmd run build` (`tsc --noEmit && vite build`, in `CT-DOSE-FRONTEND\WEB-APP`) | **PASSED** | `2138 modules transformed`, `built in 18.75s`, exit code `0` |
+| **Backend Unit, API, Validation, RBAC, Multi-Level Alarm & Dose Range Tests** | `.\.venv\Scripts\python.exe manage.py test --verbosity=2` (in `CT-DOSE-BACKEND`) | **PASSED (24/24)** | `Ran 24 tests in 148.962s`, `OK`, exit code `0` |
+| **Backend Sequential API Telemetry (`APITelemetryAndThroughputTests`)** | Included in `dose_monitoring.test_validation_and_load` | **PASSED** | `60 requests in 1.485s` (`40.4 req/s`, `mean=24.74ms`, `p95=67.79ms`) |
+| **Backend Concurrent Load Benchmark** | `.\.venv\Scripts\python.exe manage.py run_load_benchmark --requests 140 --concurrency 8 --json-out "..\test-results\load-benchmark.json"` | **PASSED (140/140)** | `0` errors (`0.0%`), `23.037s`, `6.08 req/s`, `min=1.48ms`, `mean=1278.01ms`, `p50=584.05ms`, `p95=3568.32ms`, `max=3978.19ms` |
+| **Web Frontend UI, Alarm & Validation Tests** | `npm.cmd test` (`vitest run`, in `CT-DOSE-FRONTEND\WEB-APP`) | **PASSED (16/16)** | `Test Files 5 passed (5)`, `Tests 16 passed (16)` in `14.95s` (`App.test.tsx`: 3, `ValidationAndUI.test.tsx`: 4, `Stage1AlarmAndAlerts.test.tsx`: 1, `DoseGuardModules.test.tsx`: 3, `MultiLevelAlarmAndAnalytics.test.tsx`: 5) |
+| **Web Frontend TypeScript + Production Build** | `npm.cmd run build` (`tsc --noEmit && vite build`, in `CT-DOSE-FRONTEND\WEB-APP`) | **PASSED** | `2146 modules transformed`, `built in 18.04s`, exit code `0` |
 | **Mobile App TypeScript Check** | `npm.cmd run typecheck` (`tsc --noEmit`, in `CT-DOSE-FRONTEND\MOBILE-APP`) | **PASSED** | Exit code `0` |
 
-## 2. Backend Test Coverage Breakdown (20/20 Passing)
+## 2. Backend Test Coverage Breakdown (24/24 Passing)
 
+- `alerts.tests.SmartAudioAlarmAndAlertCenterTests` (2 tests)
+  - 3-tier & 4-level dose classification (`NORMAL`, `WARNING`, `HIGH_PRIORITY`, `CRITICAL`), alarm triggers, filtering, snooze/mute/acknowledge, escalation workflow & countdown, `GET /api/alerts/analytics/`, and test sound logging.
+- `dose_monitoring.test_doseguard_enhancements.DoseGuardEnhancementsTests` (2 tests)
+  - Audio/voice/escalation settings update, department management, scanner simulation telemetry, scan history, patient dose history, and PDF generation.
 - `dose_monitoring.test_validation_and_load.ValidationAndSecurityAPITests` (4 tests)
   - Unauthenticated (`401`) and malformed JWT (`401`) rejection across protected endpoints (`/api/patients/`, `/api/scans/`, `/api/dose/analytics/`, `/api/alerts/`, `/api/qr/dashboard/`, `/api/settings/`).
   - Role-based access control (`403` enforcement for Viewer & Technician vs Admin access).
@@ -23,7 +27,7 @@ Last updated: **2026-12-18 (IST)**
 - `dose_monitoring.test_validation_and_load.APITelemetryAndThroughputTests` (1 test)
   - 60 authenticated sequential requests across `/api/health/`, `/api/patients/`, `/api/scans/`, `/api/dose/analytics/`, `/api/alerts/`, `/api/qr/dashboard/`.
 - `dose_monitoring.tests.DoseRangeClassificationTests` (2 tests)
-  - Three-level dose classification (Normal / Warning / Critical) and independent CTDIvol & DLP evaluation, scan types, age groups, and DRL threshold audit/permissions.
+  - Percentage-based dose classification and independent CTDIvol & DLP evaluation, scan types, age groups, and DRL threshold audit/permissions.
 - `dose_monitoring.tests.VATrackDatasetAndEDRLTests` (2 tests)
   - VATrack 2023 age/weight class mapping, Table 1 EDRL evaluation, and multistep CSV ingestion/analytics aggregation.
 - `qr_records.tests.QRPatientRecordsAPITests` (3 tests)
@@ -33,5 +37,5 @@ Last updated: **2026-12-18 (IST)**
 
 ## 3. Environment & Coverage Scope
 
-- Executed suites cover Django backend unit/API/RBAC/input-validation tests, VATrack 2023 EDRL & 3-level dose classification tests, QR record tests, concurrent multi-endpoint API load benchmarking, Web UI/validation tests (`vitest` + `@testing-library/react`), Web TypeScript/Vite production build, and Mobile TypeScript type checking.
-- External Selenium browser automation and Appium Android UI automation are not included because Selenium, Playwright, and Appium are not installed in this environment.
+- Executed suites cover Django backend unit/API/RBAC/input-validation tests, VATrack 2023 EDRL & multi-level dose classification tests, Smart Audio/Voice & Escalation tests, QR record tests, concurrent multi-endpoint API load benchmarking, Web UI/validation tests (`vitest` + `@testing-library/react`), Web TypeScript/Vite production build, and Mobile TypeScript type checking.
+- Note: External Selenium/Appium E2E suites referenced in the uploaded spreadsheet template target separate browser/Android runners not installed in this environment.
