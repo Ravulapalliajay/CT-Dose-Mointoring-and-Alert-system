@@ -1,10 +1,11 @@
+from collections import defaultdict
 from datetime import timedelta
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from accounts.models import Doctor, Hospital, User
+from accounts.models import Doctor, Hospital, User, default_audio_alarm_settings
 from accounts.permissions import IsActiveAuthenticated, IsClinicalStaff, IsDoctorOrAdmin
 from audit.utils import log_audit
 from notifications.services import dispatch_alert_notifications
@@ -15,6 +16,7 @@ from .serializers import (
     ClinicalReviewSerializer,
     DoseAlertSerializer,
 )
+from .services import escalate_alert
 
 
 class DoseAlertViewSet(viewsets.ModelViewSet):
@@ -24,7 +26,14 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
     ordering_fields = ["created_at", "category", "status", "recorded_dlp", "recorded_ctdivol"]
 
     def get_permissions(self):
-        if self.action in ("create", "acknowledge", "alarm_event", "test_alarm"):
+        if self.action in (
+            "create",
+            "acknowledge",
+            "alarm_event",
+            "test_alarm",
+            "escalate",
+            "check_escalations",
+        ):
             return [IsClinicalStaff()]
         if self.action in ("review", "assign", "close", "set_status"):
             return [IsDoctorOrAdmin()]
@@ -348,12 +357,24 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], url_path="test-alarm")
     def test_alarm(self, request):
         severity = (request.data.get("severity") or "WARNING").upper()
-        if severity not in (DoseAlert.Category.WARNING, DoseAlert.Category.CRITICAL):
+        if severity not in (
+            DoseAlert.Category.WARNING,
+            DoseAlert.Category.HIGH_PRIORITY,
+            DoseAlert.Category.CRITICAL,
+            "VOICE",
+        ):
             severity = DoseAlert.Category.WARNING
+        evt_severity = (
+            DoseAlert.Category.WARNING if severity == "VOICE" else severity
+        )
         evt = AlarmEvent.objects.create(
             alert=None,
-            event_type=AlarmEvent.EventType.TEST_SOUND,
-            severity=severity,
+            event_type=(
+                AlarmEvent.EventType.VOICE_ANNOUNCED
+                if severity == "VOICE"
+                else AlarmEvent.EventType.TEST_SOUND
+            ),
+            severity=evt_severity,
             actor=request.user,
             details=f"Administrator/staff tested {severity} audio alarm sound.",
         )
@@ -370,31 +391,179 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="alarm-config")
     def alarm_config(self, request):
         hospital = Hospital.objects.first()
-        cfg = (
-            dict(hospital.audio_alarm_settings or {})
-            if hospital
-            else {
-                "enabled": True,
-                "volume": 0.75,
-                "play_on_warning": True,
-                "play_on_critical": True,
-                "critical_repeat_seconds": 4,
-                "snooze_minutes": 5,
-            }
+        cfg = default_audio_alarm_settings()
+        if hospital and isinstance(hospital.audio_alarm_settings, dict):
+            cfg.update(hospital.audio_alarm_settings)
+
+        severity_order = Case(
+            When(category=DoseAlert.Category.CRITICAL, then=Value(0)),
+            When(category=DoseAlert.Category.HIGH_PRIORITY, then=Value(1)),
+            When(category=DoseAlert.Category.WARNING, then=Value(2)),
+            default=Value(3),
+            output_field=IntegerField(),
         )
-        active_qs = self.get_queryset().filter(
-            status__in=[DoseAlert.Status.NEW, DoseAlert.Status.OPEN]
+        active_qs = (
+            self.get_queryset()
+            .filter(status__in=[DoseAlert.Status.NEW, DoseAlert.Status.OPEN])
+            .order_by(severity_order, "-created_at")
         )
+        now = timezone.now()
         return Response(
             {
                 "audio_alarm_settings": cfg,
                 "active_critical_count": active_qs.filter(
                     category=DoseAlert.Category.CRITICAL
                 ).count(),
+                "active_high_priority_count": active_qs.filter(
+                    category=DoseAlert.Category.HIGH_PRIORITY
+                ).count(),
                 "active_warning_count": active_qs.filter(
                     category=DoseAlert.Category.WARNING
                 ).count(),
-                "active_alerts": DoseAlertSerializer(active_qs[:15], many=True).data,
+                "overdue_escalation_count": active_qs.filter(
+                    escalation_due_at__lte=now, escalated_at__isnull=True
+                ).count(),
+                "active_alerts": DoseAlertSerializer(active_qs[:20], many=True).data,
+            }
+        )
+
+    @action(detail=True, methods=["post"])
+    def escalate(self, request, pk=None):
+        alert = self.get_object()
+        reason = (request.data.get("reason") or "").strip()
+        escalated = escalate_alert(alert, actor=request.user, reason=reason)
+        if not escalated:
+            return Response(
+                {"detail": "Alert is already acknowledged, reviewed, or closed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(DoseAlertSerializer(alert).data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], url_path="check-escalations")
+    def check_escalations(self, request):
+        now = timezone.now()
+        due_alerts = self.get_queryset().filter(
+            status__in=[DoseAlert.Status.NEW, DoseAlert.Status.OPEN],
+            acknowledged_at__isnull=True,
+            escalation_due_at__lte=now,
+            escalated_at__isnull=True,
+        )
+        escalated_ids = []
+        for alert in due_alerts[:25]:
+            if escalate_alert(alert, actor=request.user):
+                escalated_ids.append(alert.alert_id)
+        return Response(
+            {
+                "escalated_count": len(escalated_ids),
+                "escalated_alert_ids": escalated_ids,
+            }
+        )
+
+    @action(detail=False, methods=["get"])
+    def analytics(self, request):
+        qs = self.get_queryset()
+        alerts = list(qs)
+        total = len(alerts)
+        warning_cnt = sum(1 for a in alerts if a.category == DoseAlert.Category.WARNING)
+        high_cnt = sum(1 for a in alerts if a.category == DoseAlert.Category.HIGH_PRIORITY)
+        crit_cnt = sum(1 for a in alerts if a.category == DoseAlert.Category.CRITICAL)
+        ack_alerts = [a for a in alerts if a.acknowledged_at is not None]
+        ack_cnt = len(ack_alerts)
+        unack_cnt = sum(
+            1
+            for a in alerts
+            if a.acknowledged_at is None
+            and a.status not in (DoseAlert.Status.REVIEWED, DoseAlert.Status.CLOSED)
+        )
+        esc_cnt = sum(1 for a in alerts if (a.escalation_count or 0) > 0)
+
+        ack_durations = [
+            max(0.0, (a.acknowledged_at - a.created_at).total_seconds() / 60.0)
+            for a in ack_alerts
+            if a.acknowledged_at and a.created_at
+        ]
+        avg_ack_minutes = (
+            round(sum(ack_durations) / len(ack_durations), 2) if ack_durations else 0.0
+        )
+
+        monthly_map = defaultdict(
+            lambda: {
+                "month": "",
+                "total": 0,
+                "warning": 0,
+                "high_priority": 0,
+                "critical": 0,
+                "acknowledged": 0,
+            }
+        )
+        dept_map = defaultdict(
+            lambda: {
+                "department_id": None,
+                "department_name": "Unassigned",
+                "total": 0,
+                "warning": 0,
+                "high_priority": 0,
+                "critical": 0,
+                "unacknowledged": 0,
+            }
+        )
+
+        for a in alerts:
+            m_key = a.created_at.strftime("%Y-%m")
+            m_row = monthly_map[m_key]
+            m_row["month"] = m_key
+            m_row["total"] += 1
+            if a.category == DoseAlert.Category.WARNING:
+                m_row["warning"] += 1
+            elif a.category == DoseAlert.Category.HIGH_PRIORITY:
+                m_row["high_priority"] += 1
+            elif a.category == DoseAlert.Category.CRITICAL:
+                m_row["critical"] += 1
+            if a.acknowledged_at is not None:
+                m_row["acknowledged"] += 1
+
+            dept_obj = a.scan.department if a.scan else None
+            d_key = dept_obj.id if dept_obj else 0
+            d_row = dept_map[d_key]
+            d_row["department_id"] = dept_obj.id if dept_obj else None
+            d_row["department_name"] = dept_obj.name if dept_obj else "Unassigned"
+            d_row["total"] += 1
+            if a.category == DoseAlert.Category.WARNING:
+                d_row["warning"] += 1
+            elif a.category == DoseAlert.Category.HIGH_PRIORITY:
+                d_row["high_priority"] += 1
+            elif a.category == DoseAlert.Category.CRITICAL:
+                d_row["critical"] += 1
+            if a.acknowledged_at is None and a.status not in (
+                DoseAlert.Status.REVIEWED,
+                DoseAlert.Status.CLOSED,
+            ):
+                d_row["unacknowledged"] += 1
+
+        monthly_trends = [monthly_map[k] for k in sorted(monthly_map.keys())]
+        department_stats = sorted(
+            dept_map.values(), key=lambda x: x["total"], reverse=True
+        )
+
+        recent_events = AlarmEvent.objects.select_related(
+            "alert", "alert__patient", "alert__scan__scanner", "actor"
+        ).filter(Q(alert__in=qs) | Q(alert__isnull=True))[:30]
+
+        return Response(
+            {
+                "summary": {
+                    "total_alarms": total,
+                    "warning_alarms": warning_cnt,
+                    "high_priority_alarms": high_cnt,
+                    "critical_alarms": crit_cnt,
+                    "acknowledged_alarms": ack_cnt,
+                    "unacknowledged_alarms": unack_cnt,
+                    "escalated_alarms": esc_cnt,
+                    "avg_acknowledgment_minutes": avg_ack_minutes,
+                },
+                "monthly_trends": monthly_trends,
+                "department_stats": department_stats,
+                "recent_events": AlarmEventSerializer(recent_events, many=True).data,
             }
         )
 

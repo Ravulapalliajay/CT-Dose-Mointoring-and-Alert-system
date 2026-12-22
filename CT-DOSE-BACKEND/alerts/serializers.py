@@ -102,6 +102,9 @@ class DoseAlertSerializer(serializers.ModelSerializer):
     closed_by_name = serializers.CharField(
         source="closed_by.full_name", read_only=True
     )
+    escalated_to_name = serializers.CharField(
+        source="escalated_to.full_name", read_only=True
+    )
     status_label = serializers.SerializerMethodField()
     assignments = AlertAssignmentSerializer(many=True, read_only=True)
     reviews = ClinicalReviewSerializer(many=True, read_only=True)
@@ -146,6 +149,11 @@ class DoseAlertSerializer(serializers.ModelSerializer):
             "closed_by_name",
             "closed_at",
             "closure_reason",
+            "escalation_due_at",
+            "escalated_at",
+            "escalation_count",
+            "escalated_to",
+            "escalated_to_name",
             "assignments",
             "reviews",
             "created_at",

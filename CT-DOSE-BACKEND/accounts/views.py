@@ -341,14 +341,16 @@ class SettingsView(APIView):
             vol = float(incoming_audio.get("volume", prev_audio.get("volume", 0.75)))
             snooze_m = int(incoming_audio.get("snooze_minutes", prev_audio.get("snooze_minutes", 5)))
             repeat_s = int(incoming_audio.get("critical_repeat_seconds", prev_audio.get("critical_repeat_seconds", 4)))
+            hp_repeat_s = int(incoming_audio.get("high_priority_repeat_seconds", prev_audio.get("high_priority_repeat_seconds", 8)))
+            esc_m = int(incoming_audio.get("escalation_minutes", prev_audio.get("escalation_minutes", 5)))
             if vol < 0 or vol > 1:
                 return Response(
                     {"detail": "Audio alarm volume must be between 0.0 and 1.0."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if snooze_m < 1 or repeat_s < 1:
+            if snooze_m < 1 or repeat_s < 2 or hp_repeat_s < 2 or esc_m < 1:
                 return Response(
-                    {"detail": "Snooze minutes and critical repeat interval must be at least 1."},
+                    {"detail": "Snooze/escalation minutes must be >= 1 and repeat intervals must be >= 2 seconds."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -372,6 +374,8 @@ class SettingsView(APIView):
                 hospital=updated, is_active=True, use_percentage_thresholds=True
             ):
                 drl.warning_percentage = warn_dec
+                if new_dt.get("high_priority_percentage") is not None:
+                    drl.high_priority_percentage = Decimal(str(new_dt["high_priority_percentage"]))
                 drl.critical_percentage = crit_dec
                 drl.updated_by = request.user
                 drl.save()

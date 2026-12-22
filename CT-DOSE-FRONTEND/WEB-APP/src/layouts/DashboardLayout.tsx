@@ -18,6 +18,7 @@ import {
   ScrollText,
   Settings,
   ShieldAlert,
+  TrendingUp,
   Users,
   Volume2,
   VolumeX,
@@ -26,6 +27,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { AlarmProvider, useAlarm } from "../context/AlarmContext";
 import api from "../services/api";
+import EmergencyAlertOverlay, { formatEscalationCountdown } from "../components/EmergencyAlertOverlay";
 import HospitalLogo from "../components/HospitalLogo";
 import { NotificationItem, UserRole } from "../types";
 
@@ -44,6 +46,7 @@ const NAV_ITEMS: Array<{
   { to: "/vatrack-analytics", label: "VATrack Dataset Analytics", icon: BarChart3, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/ai-trends", label: "AI-Based Trend Analysis", icon: BrainCircuit, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/alerts", label: "Dose Alerts", icon: ShieldAlert, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
+  { to: "/alarm-analytics", label: "Alarm Analytics", icon: TrendingUp, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/scan-history", label: "Scan History", icon: ClipboardList, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/scanners", label: "Scanner Management", icon: Cpu, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
   { to: "/reports", label: "PDF Reports", icon: FileText, roles: ["ADMIN", "DOCTOR", "TECHNICIAN", "VIEWER"] },
@@ -65,16 +68,22 @@ function DashboardShell() {
     config: alarmCfg,
     activeAlerts,
     criticalAlerts,
+    highPriorityAlerts,
+    warningAlerts,
     criticalCount,
+    highPriorityCount,
     warningCount,
     muted,
     snoozedUntil,
     audioUnlocked,
     isRinging,
+    isHighPriorityRinging,
+    emergencyAlert,
     enableAudio,
     toggleMute,
     snoozeAll,
     acknowledgeAlert,
+    openEmergencyScreen,
   } = useAlarm();
   const navigate = useNavigate();
   const location = useLocation();
@@ -237,7 +246,13 @@ function DashboardShell() {
                 <VolumeX className="h-4 w-4 text-slate-600" aria-hidden="true" />
               ) : (
                 <Volume2
-                  className={`h-4 w-4 ${isRinging ? "animate-pulse text-rose-600" : "text-[#1D6FA5]"}`}
+                  className={`h-4 w-4 ${
+                    isRinging
+                      ? "animate-pulse text-rose-600"
+                      : isHighPriorityRinging
+                      ? "animate-pulse text-orange-600"
+                      : "text-[#1D6FA5]"
+                  }`}
                   aria-hidden="true"
                 />
               )}
@@ -245,6 +260,14 @@ function DashboardShell() {
               {criticalCount > 0 && (
                 <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-bold text-white">
                   {criticalCount}
+                </span>
+              )}
+              {highPriorityCount > 0 && (
+                <span
+                  title="High Priority Alarms"
+                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1 text-[11px] font-bold text-white"
+                >
+                  {highPriorityCount}
                 </span>
               )}
             </button>
@@ -350,88 +373,202 @@ function DashboardShell() {
         </header>
 
         {activeAlerts.length > 0 && (
-          <section
-            aria-label="Live Smart Audio Dose Alarm"
-            className={`border-b px-4 py-2.5 sm:px-6 ${
-              criticalCount > 0
-                ? "border-rose-300 bg-rose-50 text-rose-950"
-                : "border-amber-300 bg-amber-50 text-amber-950"
-            }`}
-          >
-            {(() => {
-              const topAlert = criticalAlerts[0] || activeAlerts[0];
-              const isSnoozedNow = Boolean(snoozedUntil && Date.now() < snoozedUntil);
-              return (
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold uppercase text-white ${
-                        topAlert.category === "CRITICAL" ? "bg-rose-600" : "bg-amber-600"
-                      }`}
-                    >
-                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                      {topAlert.category} ALARM ({activeAlerts.length} active)
-                    </span>
-                    {muted && (
-                      <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700">
-                        Audio Muted (Visual Alert Active)
-                      </span>
-                    )}
-                    {isSnoozedNow && !muted && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2 py-0.5 font-semibold text-amber-900">
-                        <Clock className="h-3 w-3" aria-hidden="true" />
-                        Snoozed until {new Date(snoozedUntil!).toLocaleTimeString()}
-                      </span>
-                    )}
-                    <span className="font-medium">
-                      Patient: <strong>{topAlert.patient_code}</strong> &bull; Scanner:{" "}
-                      <strong>{topAlert.scanner_code || topAlert.scanner_name}</strong> &bull;{" "}
-                      {topAlert.scan_type} &bull; CTDIvol:{" "}
-                      <strong>{topAlert.recorded_ctdivol} mGy</strong> &bull; DLP:{" "}
-                      <strong>{topAlert.recorded_dlp} mGy·cm</strong>
-                      {warningCount > 0 && criticalCount > 0
-                        ? ` (+ ${warningCount} warning)`
-                        : ""}
-                    </span>
-                  </div>
+          <div className="space-y-0">
+            {criticalAlerts.length > 0 && (
+              <section
+                aria-label="Live Critical Dose Alarm"
+                className="border-b border-rose-300 bg-rose-50 px-4 py-2.5 text-rose-950 sm:px-6"
+              >
+                {(() => {
+                  const topCritical = criticalAlerts[0];
+                  const isSnoozedNow = Boolean(snoozedUntil && Date.now() < snoozedUntil);
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 font-bold uppercase text-white">
+                          <ShieldAlert className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+                          RED &mdash; CRITICAL ({criticalAlerts.length} active)
+                        </span>
+                        {topCritical.escalation_due_at && (
+                          <span className="rounded-full border border-rose-300 bg-white px-2 py-0.5 font-semibold text-rose-800">
+                            {topCritical.escalated_at
+                              ? `Escalated (${topCritical.escalation_count || 1})`
+                              : `Escalate in ${formatEscalationCountdown(topCritical.escalation_due_at)}`}
+                          </span>
+                        )}
+                        {muted && (
+                          <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700">
+                            Audio Muted (Visual Alert Active)
+                          </span>
+                        )}
+                        {isSnoozedNow && !muted && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2 py-0.5 font-semibold text-amber-900">
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            Snoozed until {new Date(snoozedUntil!).toLocaleTimeString()}
+                          </span>
+                        )}
+                        <span className="font-medium">
+                          Patient: <strong>{topCritical.patient_code}</strong> &bull; Scanner:{" "}
+                          <strong>{topCritical.scanner_code || topCritical.scanner_name}</strong> &bull;{" "}
+                          {topCritical.department_name || "Radiology"} &bull; {topCritical.scan_type} &bull;{" "}
+                          CTDIvol: <strong>{topCritical.recorded_ctdivol} mGy</strong> &bull; DLP:{" "}
+                          <strong>{topCritical.recorded_dlp} mGy·cm</strong>
+                        </span>
+                      </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={toggleMute}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100"
-                    >
-                      {muted ? "Unmute" : "Mute"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => snoozeAll(alarmCfg.snooze_minutes || 5)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100"
-                    >
-                      Snooze {alarmCfg.snooze_minutes || 5}m
-                    </button>
-                    {canAck && (
-                      <button
-                        type="button"
-                        onClick={() => acknowledgeAlert(topAlert.id)}
-                        className="rounded-md bg-[#0F2942] px-2.5 py-1 font-semibold text-white hover:bg-[#1D6FA5]"
-                      >
-                        Acknowledge
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => navigate("/alerts")}
-                      className="rounded-md border border-[#1D6FA5] bg-white px-2.5 py-1 font-semibold text-[#1D6FA5] hover:bg-sky-50"
-                    >
-                      Alert Center
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-          </section>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!emergencyAlert && (
+                          <button
+                            type="button"
+                            onClick={openEmergencyScreen}
+                            className="rounded-md bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700"
+                          >
+                            Emergency Screen
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={toggleMute}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100"
+                        >
+                          {muted ? "Unmute" : "Mute"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => snoozeAll(alarmCfg.snooze_minutes || 5)}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-800 hover:bg-slate-100"
+                        >
+                          Snooze {alarmCfg.snooze_minutes || 5}m
+                        </button>
+                        {canAck && (
+                          <button
+                            type="button"
+                            onClick={() => acknowledgeAlert(topCritical.id)}
+                            className="rounded-md bg-[#0F2942] px-2.5 py-1 font-semibold text-white hover:bg-[#1D6FA5]"
+                          >
+                            Acknowledge
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigate("/alerts")}
+                          className="rounded-md border border-[#1D6FA5] bg-white px-2.5 py-1 font-semibold text-[#1D6FA5] hover:bg-sky-50"
+                        >
+                          Alert Center
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </section>
+            )}
+
+            {highPriorityAlerts.length > 0 && (
+              <section
+                aria-label="Orange High Priority Dose Panel"
+                className="border-b border-orange-300 bg-orange-50 px-4 py-2.5 text-orange-950 sm:px-6"
+              >
+                {(() => {
+                  const topHigh = highPriorityAlerts[0];
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2.5 py-0.5 font-bold uppercase text-white">
+                          <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                          ORANGE &mdash; HIGH PRIORITY ({highPriorityAlerts.length} active)
+                        </span>
+                        {topHigh.escalation_due_at && (
+                          <span className="rounded-full border border-orange-300 bg-white px-2 py-0.5 font-semibold text-orange-900">
+                            {topHigh.escalated_at
+                              ? `Escalated (${topHigh.escalation_count || 1})`
+                              : `Escalate in ${formatEscalationCountdown(topHigh.escalation_due_at)}`}
+                          </span>
+                        )}
+                        <span className="font-medium">
+                          Patient: <strong>{topHigh.patient_code}</strong> &bull; Scanner:{" "}
+                          <strong>{topHigh.scanner_code || topHigh.scanner_name}</strong> &bull;{" "}
+                          {topHigh.department_name || "Radiology"} &bull; {topHigh.scan_type} &bull;{" "}
+                          CTDIvol: <strong>{topHigh.recorded_ctdivol} mGy</strong> &bull; DLP:{" "}
+                          <strong>{topHigh.recorded_dlp} mGy·cm</strong>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleMute}
+                          className="rounded-md border border-orange-300 bg-white px-2.5 py-1 font-semibold text-orange-900 hover:bg-orange-100"
+                        >
+                          {muted ? "Unmute" : "Mute"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => snoozeAll(alarmCfg.snooze_minutes || 5)}
+                          className="rounded-md border border-orange-300 bg-white px-2.5 py-1 font-semibold text-orange-900 hover:bg-orange-100"
+                        >
+                          Snooze {alarmCfg.snooze_minutes || 5}m
+                        </button>
+                        {canAck && (
+                          <button
+                            type="button"
+                            onClick={() => acknowledgeAlert(topHigh.id)}
+                            className="rounded-md bg-orange-700 px-2.5 py-1 font-semibold text-white hover:bg-orange-800"
+                          >
+                            Acknowledge
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </section>
+            )}
+
+            {warningAlerts.length > 0 && (
+              <section
+                aria-label="Yellow Warning Notification"
+                className="border-b border-amber-200 bg-amber-50/90 px-4 py-2 text-amber-950 sm:px-6"
+              >
+                {(() => {
+                  const topWarn = warningAlerts[0];
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 font-bold uppercase text-white">
+                          YELLOW &mdash; WARNING ({warningCount})
+                        </span>
+                        <span>
+                          Patient <strong>{topWarn.patient_code}</strong> ({topWarn.scan_type}): CTDIvol{" "}
+                          <strong>{topWarn.recorded_ctdivol} mGy</strong> / DLP{" "}
+                          <strong>{topWarn.recorded_dlp} mGy·cm</strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {canAck && (
+                          <button
+                            type="button"
+                            onClick={() => acknowledgeAlert(topWarn.id)}
+                            className="rounded-md border border-amber-400 bg-white px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            Acknowledge
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigate("/alerts")}
+                          className="font-semibold text-[#1D6FA5] hover:underline"
+                        >
+                          View All &rarr;
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </section>
+            )}
+          </div>
         )}
+
+        <EmergencyAlertOverlay />
 
         <main className="flex-1 p-4 sm:p-6">
           <Outlet />

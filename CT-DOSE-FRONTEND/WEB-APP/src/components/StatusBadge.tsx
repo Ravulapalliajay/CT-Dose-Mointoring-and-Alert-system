@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Clock, ShieldAlert } from "lucide-react";
 const STYLES: Record<string, string> = {
   NORMAL: "bg-emerald-50 text-emerald-800 border-emerald-300",
   WARNING: "bg-yellow-50 text-yellow-900 border-yellow-300",
+  HIGH_PRIORITY: "bg-orange-50 text-orange-900 border-orange-300",
   CRITICAL: "bg-rose-50 text-rose-800 border-rose-300",
   NEW: "bg-rose-50 text-rose-800 border-rose-300",
   OPEN: "bg-rose-50 text-rose-800 border-rose-300",
@@ -21,7 +22,7 @@ export default function StatusBadge({ value }: { value?: string }) {
   const Icon =
     key === "CRITICAL" || key === "OPEN" || key === "NEW"
       ? ShieldAlert
-      : key === "WARNING"
+      : key === "WARNING" || key === "HIGH_PRIORITY"
       ? AlertTriangle
       : key === "ACKNOWLEDGED" || key === "UNDER_REVIEW"
       ? Clock

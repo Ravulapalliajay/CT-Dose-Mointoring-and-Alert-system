@@ -22,6 +22,7 @@ class DoseAlert(models.Model):
     class Category(models.TextChoices):
         NORMAL = "NORMAL", "Normal"
         WARNING = "WARNING", "Warning"
+        HIGH_PRIORITY = "HIGH_PRIORITY", "High Priority"
         CRITICAL = "CRITICAL", "Critical"
 
     class Status(models.TextChoices):
@@ -88,6 +89,16 @@ class DoseAlert(models.Model):
     )
     closed_at = models.DateTimeField(null=True, blank=True)
     closure_reason = models.TextField(blank=True)
+    escalation_due_at = models.DateTimeField(null=True, blank=True)
+    escalated_at = models.DateTimeField(null=True, blank=True)
+    escalation_count = models.PositiveIntegerField(default=0)
+    escalated_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="escalated_alerts",
+    )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -159,11 +170,14 @@ class ClinicalReview(models.Model):
 class AlarmEvent(models.Model):
     class EventType(models.TextChoices):
         TRIGGERED = "TRIGGERED", "Alarm Triggered"
-        WARNING_PLAYED = "WARNING_PLAYED", "Warning Chime Played"
-        CRITICAL_PLAYED = "CRITICAL_PLAYED", "Critical Alarm Played"
+        WARNING_PLAYED = "WARNING_PLAYED", "Warning Beeps Played"
+        HIGH_PRIORITY_PLAYED = "HIGH_PRIORITY_PLAYED", "High-Priority Tone Played"
+        CRITICAL_PLAYED = "CRITICAL_PLAYED", "Critical Siren Played"
+        VOICE_ANNOUNCED = "VOICE_ANNOUNCED", "Voice Announcement Played"
         MUTED = "MUTED", "Alarm Muted"
         UNMUTED = "UNMUTED", "Alarm Unmuted"
         SNOOZED = "SNOOZED", "Alarm Snoozed"
+        ESCALATED = "ESCALATED", "Alert Escalated to Supervisor"
         ACKNOWLEDGED = "ACKNOWLEDGED", "Alarm Acknowledged"
         TEST_SOUND = "TEST_SOUND", "Alarm Sound Tested"
 

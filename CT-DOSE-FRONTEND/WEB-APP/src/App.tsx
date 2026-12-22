@@ -11,6 +11,7 @@ import ScanRegistrationPage from "./pages/ScanRegistrationPage";
 import DoseMonitoringPage from "./pages/DoseMonitoringPage";
 import VATrackDashboardPage from "./pages/VATrackDashboardPage";
 import AITrendAnalysisPage from "./pages/AITrendAnalysisPage";
+import AlarmAnalyticsPage from "./pages/AlarmAnalyticsPage";
 import AlertsPage from "./pages/AlertsPage";
 import ScanHistoryPage from "./pages/ScanHistoryPage";
 import ScannersPage from "./pages/ScannersPage";
@@ -80,6 +81,7 @@ export default function App() {
             <Route path="vatrack-analytics" element={<VATrackDashboardPage />} />
             <Route path="ai-trends" element={<AITrendAnalysisPage />} />
             <Route path="alerts" element={<AlertsPage />} />
+            <Route path="alarm-analytics" element={<AlarmAnalyticsPage />} />
             <Route path="scan-history" element={<ScanHistoryPage />} />
             <Route path="scanners" element={<ScannersPage />} />
             <Route path="reports" element={<ReportsPage />} />

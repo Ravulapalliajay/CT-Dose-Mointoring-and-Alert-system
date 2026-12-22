@@ -439,9 +439,9 @@ export default function AdminSettingsPage() {
               Dose Range Classification Percentages (Illustrative Demonstration Rules)
             </div>
             <p className="mt-1">
-              Set the configurable Warning and Critical percentage multipliers relative to each protocol reference level. Must be approved by a qualified medical physicist or radiologist before clinical use.
+              Set the configurable Warning, optional High-Priority (Orange), and Critical percentage multipliers relative to each protocol reference level. Must be approved by a qualified medical physicist or radiologist before clinical use.
             </p>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block font-semibold">Warning Upper Normal Limit (%)</label>
                 <input
@@ -460,6 +460,27 @@ export default function AdminSettingsPage() {
                     })
                   }
                   className="min-h-[40px] w-full rounded-lg border border-amber-300 bg-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">High Priority Threshold (% optional)</label>
+                <input
+                  type="number"
+                  min="100"
+                  max="250"
+                  step="1"
+                  placeholder="e.g. 125"
+                  value={hospital.dose_threshold_settings?.high_priority_percentage ?? ""}
+                  onChange={(e) =>
+                    setHospital({
+                      ...hospital,
+                      dose_threshold_settings: {
+                        ...(hospital.dose_threshold_settings || { warning_percentage: 100, critical_percentage: 150 }),
+                        high_priority_percentage: e.target.value === "" ? null : Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="min-h-[40px] w-full rounded-lg border border-orange-300 bg-white px-3 text-sm"
                 />
               </div>
               <div>
@@ -492,26 +513,40 @@ export default function AdminSettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold">
                 <Volume2 className="h-4 w-4 text-[#1D6FA5]" aria-hidden="true" />
-                <span>Smart Audio Alarm System Configuration</span>
+                <span>Intelligent Multi-Level Audio, Voice &amp; Escalation Configuration</span>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => testSound("WARNING")}
                   className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
                 >
-                  Test Warning Chime
+                  Test Warning Beeps
+                </button>
+                <button
+                  type="button"
+                  onClick={() => testSound("HIGH_PRIORITY")}
+                  className="rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 font-semibold text-orange-900 hover:bg-orange-100"
+                >
+                  Test High-Priority Tone
                 </button>
                 <button
                   type="button"
                   onClick={() => testSound("CRITICAL")}
                   className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 font-semibold text-rose-800 hover:bg-rose-100"
                 >
-                  Test Critical Alarm
+                  Test Critical Siren
+                </button>
+                <button
+                  type="button"
+                  onClick={() => testSound("VOICE")}
+                  className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 font-semibold text-[#0F2942] hover:bg-sky-100"
+                >
+                  Test Voice Announcement
                 </button>
               </div>
             </div>
-            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="space-y-2">
                 <label className="flex items-center gap-2 font-medium">
                   <input
@@ -525,9 +560,13 @@ export default function AdminSettingsPage() {
                             enabled: true,
                             volume: 0.75,
                             play_on_warning: true,
+                            play_on_high_priority: true,
                             play_on_critical: true,
+                            voice_announcements_enabled: true,
+                            high_priority_repeat_seconds: 8,
                             critical_repeat_seconds: 4,
                             snooze_minutes: 5,
+                            escalation_minutes: 5,
                           }),
                           enabled: e.target.checked,
                         },
@@ -549,9 +588,13 @@ export default function AdminSettingsPage() {
                             enabled: true,
                             volume: 0.75,
                             play_on_warning: true,
+                            play_on_high_priority: true,
                             play_on_critical: true,
+                            voice_announcements_enabled: true,
+                            high_priority_repeat_seconds: 8,
                             critical_repeat_seconds: 4,
                             snooze_minutes: 5,
+                            escalation_minutes: 5,
                           }),
                           play_on_warning: e.target.checked,
                         },
@@ -559,7 +602,35 @@ export default function AdminSettingsPage() {
                     }
                     className="accent-[#1D6FA5]"
                   />
-                  <span>Play Yellow Warning Chime</span>
+                  <span>Play Yellow Warning Beeps</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={hospital.audio_alarm_settings?.play_on_high_priority ?? true}
+                    onChange={(e) =>
+                      setHospital({
+                        ...hospital,
+                        audio_alarm_settings: {
+                          ...(hospital.audio_alarm_settings || {
+                            enabled: true,
+                            volume: 0.75,
+                            play_on_warning: true,
+                            play_on_high_priority: true,
+                            play_on_critical: true,
+                            voice_announcements_enabled: true,
+                            high_priority_repeat_seconds: 8,
+                            critical_repeat_seconds: 4,
+                            snooze_minutes: 5,
+                            escalation_minutes: 5,
+                          }),
+                          play_on_high_priority: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#1D6FA5]"
+                  />
+                  <span>Repeat Orange High-Priority Tone</span>
                 </label>
                 <label className="flex items-center gap-2 font-medium">
                   <input
@@ -573,9 +644,13 @@ export default function AdminSettingsPage() {
                             enabled: true,
                             volume: 0.75,
                             play_on_warning: true,
+                            play_on_high_priority: true,
                             play_on_critical: true,
+                            voice_announcements_enabled: true,
+                            high_priority_repeat_seconds: 8,
                             critical_repeat_seconds: 4,
                             snooze_minutes: 5,
+                            escalation_minutes: 5,
                           }),
                           play_on_critical: e.target.checked,
                         },
@@ -583,7 +658,35 @@ export default function AdminSettingsPage() {
                     }
                     className="accent-[#1D6FA5]"
                   />
-                  <span>Repeat Red Critical Alarm</span>
+                  <span>Repeat Red Critical Siren</span>
+                </label>
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={hospital.audio_alarm_settings?.voice_announcements_enabled ?? true}
+                    onChange={(e) =>
+                      setHospital({
+                        ...hospital,
+                        audio_alarm_settings: {
+                          ...(hospital.audio_alarm_settings || {
+                            enabled: true,
+                            volume: 0.75,
+                            play_on_warning: true,
+                            play_on_high_priority: true,
+                            play_on_critical: true,
+                            voice_announcements_enabled: true,
+                            high_priority_repeat_seconds: 8,
+                            critical_repeat_seconds: 4,
+                            snooze_minutes: 5,
+                            escalation_minutes: 5,
+                          }),
+                          voice_announcements_enabled: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#1D6FA5]"
+                  />
+                  <span>Enable Voice Announcements</span>
                 </label>
               </div>
               <div>
@@ -604,9 +707,13 @@ export default function AdminSettingsPage() {
                           enabled: true,
                           volume: 0.75,
                           play_on_warning: true,
+                          play_on_high_priority: true,
                           play_on_critical: true,
+                          voice_announcements_enabled: true,
+                          high_priority_repeat_seconds: 8,
                           critical_repeat_seconds: 4,
                           snooze_minutes: 5,
+                          escalation_minutes: 5,
                         }),
                         volume: Number(e.target.value),
                       },
@@ -614,9 +721,7 @@ export default function AdminSettingsPage() {
                   }
                   className="w-full accent-[#1D6FA5]"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block font-semibold">Default Snooze (Minutes)</label>
+                <label className="mb-1 mt-3 block font-semibold">Default Snooze (Minutes)</label>
                 <input
                   type="number"
                   min="1"
@@ -630,9 +735,13 @@ export default function AdminSettingsPage() {
                           enabled: true,
                           volume: 0.75,
                           play_on_warning: true,
+                          play_on_high_priority: true,
                           play_on_critical: true,
+                          voice_announcements_enabled: true,
+                          high_priority_repeat_seconds: 8,
                           critical_repeat_seconds: 4,
                           snooze_minutes: 5,
+                          escalation_minutes: 5,
                         }),
                         snooze_minutes: Number(e.target.value),
                       },
@@ -640,6 +749,97 @@ export default function AdminSettingsPage() {
                   }
                   className="min-h-[38px] w-full rounded-lg border border-sky-300 bg-white px-3 text-sm"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">High-Priority Repeat (Seconds)</label>
+                <input
+                  type="number"
+                  min="2"
+                  max="60"
+                  value={hospital.audio_alarm_settings?.high_priority_repeat_seconds ?? 8}
+                  onChange={(e) =>
+                    setHospital({
+                      ...hospital,
+                      audio_alarm_settings: {
+                        ...(hospital.audio_alarm_settings || {
+                          enabled: true,
+                          volume: 0.75,
+                          play_on_warning: true,
+                          play_on_high_priority: true,
+                          play_on_critical: true,
+                          voice_announcements_enabled: true,
+                          high_priority_repeat_seconds: 8,
+                          critical_repeat_seconds: 4,
+                          snooze_minutes: 5,
+                          escalation_minutes: 5,
+                        }),
+                        high_priority_repeat_seconds: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-sky-300 bg-white px-3 text-sm"
+                />
+                <label className="mb-1 mt-3 block font-semibold">Critical Siren Repeat (Seconds)</label>
+                <input
+                  type="number"
+                  min="2"
+                  max="60"
+                  value={hospital.audio_alarm_settings?.critical_repeat_seconds ?? 4}
+                  onChange={(e) =>
+                    setHospital({
+                      ...hospital,
+                      audio_alarm_settings: {
+                        ...(hospital.audio_alarm_settings || {
+                          enabled: true,
+                          volume: 0.75,
+                          play_on_warning: true,
+                          play_on_high_priority: true,
+                          play_on_critical: true,
+                          voice_announcements_enabled: true,
+                          high_priority_repeat_seconds: 8,
+                          critical_repeat_seconds: 4,
+                          snooze_minutes: 5,
+                          escalation_minutes: 5,
+                        }),
+                        critical_repeat_seconds: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-sky-300 bg-white px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Escalation Timeout (Minutes)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="120"
+                  value={hospital.audio_alarm_settings?.escalation_minutes ?? 5}
+                  onChange={(e) =>
+                    setHospital({
+                      ...hospital,
+                      audio_alarm_settings: {
+                        ...(hospital.audio_alarm_settings || {
+                          enabled: true,
+                          volume: 0.75,
+                          play_on_warning: true,
+                          play_on_high_priority: true,
+                          play_on_critical: true,
+                          voice_announcements_enabled: true,
+                          high_priority_repeat_seconds: 8,
+                          critical_repeat_seconds: 4,
+                          snooze_minutes: 5,
+                          escalation_minutes: 5,
+                        }),
+                        escalation_minutes: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-sky-300 bg-white px-3 text-sm"
+                />
+                <p className="mt-2 text-[11px] text-slate-600">
+                  Unacknowledged Critical/High-Priority alerts escalate automatically to the assigned supervisor.
+                </p>
               </div>
             </div>
           </div>

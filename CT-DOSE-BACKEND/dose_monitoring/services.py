@@ -238,7 +238,13 @@ def resolve_applicable_drl(
     return None
 
 
-def _classify_single_metric(value: Decimal, base_ref: Optional[Decimal], warn_limit: Optional[Decimal], crit_limit: Optional[Decimal]):
+def _classify_single_metric(
+    value: Decimal,
+    base_ref: Optional[Decimal],
+    warn_limit: Optional[Decimal],
+    crit_limit: Optional[Decimal],
+    high_priority_limit: Optional[Decimal] = None,
+):
     if warn_limit is None and crit_limit is None:
         return "NO_REFERENCE", None
     pct = None
@@ -247,6 +253,8 @@ def _classify_single_metric(value: Decimal, base_ref: Optional[Decimal], warn_li
         pct = float(((value / Decimal(str(ref))) * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
     if crit_limit is not None and value > crit_limit:
         return "CRITICAL", pct
+    if high_priority_limit is not None and value > high_priority_limit:
+        return "HIGH_PRIORITY", pct
     if warn_limit is not None and value > warn_limit:
         return "WARNING", pct
     return "NORMAL", pct
@@ -297,21 +305,49 @@ def evaluate_dose_against_drl(
     ctdi_base = drl.ctdivol_reference if drl.ctdivol_reference is not None else drl.ctdivol_warning
     dlp_base = drl.dlp_reference if drl.dlp_reference is not None else drl.dlp_warning
 
-    ctdi_status, ctdi_pct = _classify_single_metric(ctdi, ctdi_base, drl.ctdivol_warning, drl.ctdivol_critical)
-    dlp_status, dlp_pct = _classify_single_metric(dlp_val, dlp_base, drl.dlp_warning, drl.dlp_critical)
+    ctdi_status, ctdi_pct = _classify_single_metric(
+        ctdi,
+        ctdi_base,
+        drl.ctdivol_warning,
+        drl.ctdivol_critical,
+        getattr(drl, "ctdivol_high_priority", None),
+    )
+    dlp_status, dlp_pct = _classify_single_metric(
+        dlp_val,
+        dlp_base,
+        drl.dlp_warning,
+        drl.dlp_critical,
+        getattr(drl, "dlp_high_priority", None),
+    )
 
     reasons = []
-    if ctdi_status in ("WARNING", "CRITICAL"):
-        ref_val = drl.ctdivol_critical if ctdi_status == "CRITICAL" else drl.ctdivol_warning
+    if ctdi_status in ("WARNING", "HIGH_PRIORITY", "CRITICAL"):
+        if ctdi_status == "CRITICAL":
+            ref_val = drl.ctdivol_critical
+        elif ctdi_status == "HIGH_PRIORITY":
+            ref_val = drl.ctdivol_high_priority
+        else:
+            ref_val = drl.ctdivol_warning
         pct_note = f" ({ctdi_pct}% of ref)" if ctdi_pct is not None else ""
-        reasons.append(f"CTDIvol ({ctdi} mGy{pct_note}) exceeded {ctdi_status.lower()} limit ({ref_val} mGy)")
-    if dlp_status in ("WARNING", "CRITICAL"):
-        ref_val = drl.dlp_critical if dlp_status == "CRITICAL" else drl.dlp_warning
+        reasons.append(
+            f"CTDIvol ({ctdi} mGy{pct_note}) exceeded {ctdi_status.lower().replace('_', ' ')} limit ({ref_val} mGy)"
+        )
+    if dlp_status in ("WARNING", "HIGH_PRIORITY", "CRITICAL"):
+        if dlp_status == "CRITICAL":
+            ref_val = drl.dlp_critical
+        elif dlp_status == "HIGH_PRIORITY":
+            ref_val = drl.dlp_high_priority
+        else:
+            ref_val = drl.dlp_warning
         pct_note = f" ({dlp_pct}% of ref)" if dlp_pct is not None else ""
-        reasons.append(f"DLP ({dlp_val} mGy·cm{pct_note}) exceeded {dlp_status.lower()} limit ({ref_val} mGy·cm)")
+        reasons.append(
+            f"DLP ({dlp_val} mGy·cm{pct_note}) exceeded {dlp_status.lower().replace('_', ' ')} limit ({ref_val} mGy·cm)"
+        )
 
     if "CRITICAL" in (ctdi_status, dlp_status):
         category = "CRITICAL"
+    elif "HIGH_PRIORITY" in (ctdi_status, dlp_status):
+        category = "HIGH_PRIORITY"
     elif "WARNING" in (ctdi_status, dlp_status):
         category = "WARNING"
     elif "NORMAL" in (ctdi_status, dlp_status):
@@ -333,12 +369,25 @@ def evaluate_dose_against_drl(
         "ctdivol_percent_of_ref": ctdi_pct,
         "dlp_percent_of_ref": dlp_pct,
         "warning_percentage": float(drl.warning_percentage),
+        "high_priority_percentage": (
+            float(drl.high_priority_percentage)
+            if getattr(drl, "high_priority_percentage", None) is not None
+            else None
+        ),
         "critical_percentage": float(drl.critical_percentage),
         "reference_ctdivol": (
-            drl.ctdivol_critical if ctdi_status == "CRITICAL" else drl.ctdivol_warning
+            drl.ctdivol_critical
+            if ctdi_status == "CRITICAL"
+            else drl.ctdivol_high_priority
+            if ctdi_status == "HIGH_PRIORITY"
+            else drl.ctdivol_warning
         ),
         "reference_dlp": (
-            drl.dlp_critical if dlp_status == "CRITICAL" else drl.dlp_warning
+            drl.dlp_critical
+            if dlp_status == "CRITICAL"
+            else drl.dlp_high_priority
+            if dlp_status == "HIGH_PRIORITY"
+            else drl.dlp_warning
         ),
         "base_ctdivol_reference": float(ctdi_base) if ctdi_base is not None else None,
         "base_dlp_reference": float(dlp_base) if dlp_base is not None else None,

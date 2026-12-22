@@ -40,6 +40,7 @@ class CTScan(models.Model):
     class DoseClassification(models.TextChoices):
         NORMAL = "NORMAL", "Normal"
         WARNING = "WARNING", "Warning"
+        HIGH_PRIORITY = "HIGH_PRIORITY", "High Priority"
         CRITICAL = "CRITICAL", "Critical"
         NO_REFERENCE = "NO_REFERENCE", "No Reference"
 

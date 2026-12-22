@@ -87,18 +87,33 @@ class DoseReferenceLevel(models.Model):
         validators=[MinValueValidator(1)],
         help_text="Normal upper limit percentage of reference (default 100%)",
     )
+    high_priority_percentage = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text="Optional warning upper limit percentage before Orange High Priority (e.g. 125%)",
+    )
     critical_percentage = models.DecimalField(
         max_digits=6,
         decimal_places=2,
         default=Decimal("150.00"),
         validators=[MinValueValidator(1)],
-        help_text="Warning upper limit percentage of reference before Critical (default 150%)",
+        help_text="Warning/High-Priority upper limit percentage before Red Critical (default 150%)",
     )
     use_percentage_thresholds = models.BooleanField(
         default=False,
-        help_text="When true, warning/critical limits auto-compute from base references and percentages.",
+        help_text="When true, warning/high-priority/critical limits auto-compute from base references and percentages.",
     )
     ctdivol_warning = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.01)],
+    )
+    ctdivol_high_priority = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         null=True,
@@ -113,6 +128,13 @@ class DoseReferenceLevel(models.Model):
         validators=[MinValueValidator(0.01)],
     )
     dlp_warning = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.01)],
+    )
+    dlp_high_priority = models.DecimalField(
         max_digits=12,
         decimal_places=2,
         null=True,
@@ -148,13 +170,34 @@ class DoseReferenceLevel(models.Model):
     def sync_thresholds_from_percentages(self):
         warn_pct = Decimal(str(self.warning_percentage or Decimal("100.00"))) / Decimal("100")
         crit_pct = Decimal(str(self.critical_percentage or Decimal("150.00"))) / Decimal("100")
+        has_hp = (
+            self.high_priority_percentage is not None
+            and Decimal(str(self.warning_percentage or 100))
+            < Decimal(str(self.high_priority_percentage))
+            < Decimal(str(self.critical_percentage or 150))
+        )
+        hp_pct = (
+            Decimal(str(self.high_priority_percentage)) / Decimal("100")
+            if has_hp
+            else None
+        )
         if self.ctdivol_reference is not None:
             ref_c = Decimal(str(self.ctdivol_reference))
             self.ctdivol_warning = (ref_c * warn_pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            self.ctdivol_high_priority = (
+                (ref_c * hp_pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if hp_pct is not None
+                else None
+            )
             self.ctdivol_critical = (ref_c * crit_pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if self.dlp_reference is not None:
             ref_d = Decimal(str(self.dlp_reference))
             self.dlp_warning = (ref_d * warn_pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            self.dlp_high_priority = (
+                (ref_d * hp_pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if hp_pct is not None
+                else None
+            )
             self.dlp_critical = (ref_d * crit_pct).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def save(self, *args, **kwargs):

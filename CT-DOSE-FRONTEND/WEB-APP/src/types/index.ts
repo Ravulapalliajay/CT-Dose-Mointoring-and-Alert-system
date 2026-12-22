@@ -116,9 +116,9 @@ export interface CTScan {
   ctdivol: string | number;
   dlp: string | number;
   dlp_source: string;
-  ctdivol_status?: "NORMAL" | "WARNING" | "CRITICAL" | "NO_REFERENCE";
-  dlp_status?: "NORMAL" | "WARNING" | "CRITICAL" | "NO_REFERENCE";
-  dose_classification?: "NORMAL" | "WARNING" | "CRITICAL" | "NO_REFERENCE";
+  ctdivol_status?: "NORMAL" | "WARNING" | "HIGH_PRIORITY" | "CRITICAL" | "NO_REFERENCE";
+  dlp_status?: "NORMAL" | "WARNING" | "HIGH_PRIORITY" | "CRITICAL" | "NO_REFERENCE";
+  dose_classification?: "NORMAL" | "WARNING" | "HIGH_PRIORITY" | "CRITICAL" | "NO_REFERENCE";
   number_of_phases: number;
   referring_doctor?: number | null;
   referring_doctor_name?: string;
@@ -174,7 +174,7 @@ export interface DoseAlert {
   recorded_dlp: string | number;
   reference_ctdivol?: string | number | null;
   reference_dlp?: string | number | null;
-  category: "NORMAL" | "WARNING" | "CRITICAL";
+  category: "NORMAL" | "WARNING" | "HIGH_PRIORITY" | "CRITICAL";
   ctdivol_status?: string;
   dlp_status?: string;
   status: "NEW" | "OPEN" | "ACKNOWLEDGED" | "UNDER_REVIEW" | "REVIEWED" | "CLOSED";
@@ -186,6 +186,11 @@ export interface DoseAlert {
   closed_by_name?: string | null;
   closed_at?: string | null;
   closure_reason?: string;
+  escalation_due_at?: string | null;
+  escalated_at?: string | null;
+  escalation_count?: number;
+  escalated_to?: number | null;
+  escalated_to_name?: string | null;
   trigger_reason: string;
   assignments?: Array<{
     id: number;
@@ -229,11 +234,14 @@ export interface DoseReferenceLevel {
   ctdivol_reference?: string | number | null;
   dlp_reference?: string | number | null;
   warning_percentage?: string | number;
+  high_priority_percentage?: string | number | null;
   critical_percentage?: string | number;
   use_percentage_thresholds?: boolean;
   ctdivol_warning: string | number | null;
+  ctdivol_high_priority?: string | number | null;
   ctdivol_critical: string | number | null;
   dlp_warning: string | number | null;
+  dlp_high_priority?: string | number | null;
   dlp_critical: string | number | null;
   clinical_guidance_source: string;
   updated_by_name?: string | null;
@@ -255,6 +263,7 @@ export interface HospitalSettings {
   report_settings: Record<string, unknown>;
   dose_threshold_settings?: {
     warning_percentage: number;
+    high_priority_percentage?: number | null;
     critical_percentage: number;
     disclaimer?: string;
   };
@@ -265,9 +274,13 @@ export interface AudioAlarmSettings {
   enabled: boolean;
   volume: number;
   play_on_warning: boolean;
+  play_on_high_priority: boolean;
   play_on_critical: boolean;
+  voice_announcements_enabled: boolean;
+  high_priority_repeat_seconds: number;
   critical_repeat_seconds: number;
   snooze_minutes: number;
+  escalation_minutes: number;
 }
 
 export interface AlarmEvent {
@@ -277,7 +290,7 @@ export interface AlarmEvent {
   patient_code?: string | null;
   scanner_code?: string | null;
   event_type: string;
-  severity: "NORMAL" | "WARNING" | "CRITICAL";
+  severity: "NORMAL" | "WARNING" | "HIGH_PRIORITY" | "CRITICAL";
   actor?: number | null;
   actor_name: string;
   actor_email?: string | null;

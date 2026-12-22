@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowUpRight,
   BellRing,
+  Building2,
   Check,
   CheckCircle2,
   Clock,
@@ -14,6 +17,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { useAlarm } from "../context/AlarmContext";
 import api from "../services/api";
+import { formatEscalationCountdown } from "../components/EmergencyAlertOverlay";
 import ModalDialog from "../components/ModalDialog";
 import StatusBadge from "../components/StatusBadge";
 import {
@@ -31,10 +35,13 @@ export default function AlertsPage() {
     muted,
     snoozedUntil,
     criticalCount,
+    highPriorityCount,
     warningCount,
     isRinging,
+    isHighPriorityRinging,
     toggleMute,
     snoozeAll,
+    escalateNow,
     testSound,
     refreshAlarms,
   } = useAlarm();
@@ -47,6 +54,17 @@ export default function AlertsPage() {
   const [alarmEvents, setAlarmEvents] = useState<AlarmEvent[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [deptStats, setDeptStats] = useState<
+    Array<{
+      department_id: number | null;
+      department_name: string;
+      total: number;
+      warning: number;
+      high_priority: number;
+      critical: number;
+      unacknowledged: number;
+    }>
+  >([]);
   const [scanners, setScanners] = useState<CTScanner[]>([]);
   const [normalScansCount, setNormalScansCount] = useState(0);
 
@@ -69,16 +87,18 @@ export default function AlertsPage() {
 
   const fetchLookups = useCallback(async () => {
     try {
-      const [dRes, deptRes, scanRes, analyticsRes] = await Promise.all([
+      const [dRes, deptRes, scanRes, analyticsRes, alarmAnalyticsRes] = await Promise.all([
         api.get("/doctors/", { params: { page_size: 100 } }),
         api.get("/departments/", { params: { page_size: 100 } }),
         api.get("/scanners/", { params: { page_size: 100 } }),
         api.get("/dose/analytics/"),
+        api.get("/alerts/analytics/"),
       ]);
       setDoctors(dRes.data.results || []);
       setDepartments(deptRes.data.results || []);
       setScanners(scanRes.data.results || []);
       setNormalScansCount(analyticsRes.data?.kpis?.normal_scans || 0);
+      setDeptStats(alarmAnalyticsRes.data?.department_stats || []);
     } catch {
       // Ignore optional lookup errors
     }
@@ -139,6 +159,17 @@ export default function AlertsPage() {
       else await Promise.all([fetchAlerts(), refreshAlarms()]);
     } catch (err: any) {
       setActionError(err.response?.data?.message || "Could not acknowledge alert.");
+    }
+  };
+
+  const handleEscalate = async (id: number) => {
+    setActionError("");
+    try {
+      await escalateNow(id);
+      if (selected?.id === id) await reloadSelected(id);
+      else await Promise.all([fetchAlerts(), fetchLookups()]);
+    } catch (err: any) {
+      setActionError(err.response?.data?.detail || "Could not escalate alert.");
     }
   };
 
@@ -204,15 +235,15 @@ export default function AlertsPage() {
 
   return (
     <div className="space-y-5">
-      {/* Classification Summary & Smart Audio Alarm Panel */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+      {/* 4-Level Classification Summary & Smart Audio/Voice Alarm Panel */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-emerald-800">
             <span>Green &ndash; Normal Dose</span>
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="mt-2 text-2xl font-bold text-emerald-900">{normalScansCount}</div>
-          <div className="mt-1 text-xs text-emerald-700">Within DRL &mdash; silent (no alarm)</div>
+          <div className="mt-1 text-xs text-emerald-700">Within DRL &mdash; silent</div>
         </div>
 
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 shadow-sm">
@@ -221,9 +252,19 @@ export default function AlertsPage() {
             <BellRing className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="mt-2 text-2xl font-bold text-amber-950">{warningCount}</div>
-          <div className="mt-1 text-xs text-amber-800">
-            Active unacknowledged &bull; short chime
+          <div className="mt-1 text-xs text-amber-800">2 electronic beeps &bull; Active</div>
+        </div>
+
+        <div className="rounded-xl border border-orange-300 bg-orange-50/90 p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase text-orange-900">
+            <span>Orange &ndash; High Priority</span>
+            <AlertTriangle
+              className={`h-4 w-4 ${isHighPriorityRinging ? "animate-pulse text-orange-600" : ""}`}
+              aria-hidden="true"
+            />
           </div>
+          <div className="mt-2 text-2xl font-bold text-orange-950">{highPriorityCount}</div>
+          <div className="mt-1 text-xs text-orange-800">Repeating tone + voice</div>
         </div>
 
         <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 shadow-sm">
@@ -235,14 +276,12 @@ export default function AlertsPage() {
             />
           </div>
           <div className="mt-2 text-2xl font-bold text-rose-900">{criticalCount}</div>
-          <div className="mt-1 text-xs text-rose-700">
-            Repeating alarm until ack / mute
-          </div>
+          <div className="mt-1 text-xs text-rose-700">Emergency siren + full-screen</div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-[#0F2942]">
-            <span>Audio Alarm Controls</span>
+            <span>Audio &amp; Voice Controls</span>
             {muted ? (
               <VolumeX className="h-4 w-4 text-slate-500" aria-hidden="true" />
             ) : (
@@ -253,14 +292,14 @@ export default function AlertsPage() {
             <button
               type="button"
               onClick={toggleMute}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
             >
               {muted ? "Unmute" : "Mute"}
             </button>
             <button
               type="button"
               onClick={() => snoozeAll(alarmCfg.snooze_minutes || 5)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
             >
               <Clock className="h-3 w-3" aria-hidden="true" />
               <span>Snooze {alarmCfg.snooze_minutes || 5}m</span>
@@ -268,16 +307,30 @@ export default function AlertsPage() {
             <button
               type="button"
               onClick={() => testSound("WARNING")}
-              className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
             >
               Test Warning
             </button>
             <button
               type="button"
+              onClick={() => testSound("HIGH_PRIORITY")}
+              className="rounded-lg border border-orange-300 bg-orange-50 px-2 py-1 text-[11px] font-semibold text-orange-900 hover:bg-orange-100"
+            >
+              Test High
+            </button>
+            <button
+              type="button"
               onClick={() => testSound("CRITICAL")}
-              className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+              className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
             >
               Test Critical
+            </button>
+            <button
+              type="button"
+              onClick={() => testSound("VOICE")}
+              className="rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-semibold text-[#0F2942] hover:bg-sky-100"
+            >
+              Test Voice
             </button>
           </div>
           <div className="mt-2 text-[11px] text-slate-500">
@@ -290,13 +343,60 @@ export default function AlertsPage() {
                 : isSnoozedNow
                 ? "Snoozed"
                 : isRinging
-                ? "Ringing Critical Alarm"
+                ? "Ringing Critical Siren"
+                : isHighPriorityRinging
+                ? "Ringing High-Priority Tone"
                 : "Armed & Monitoring"}
             </strong>{" "}
             &bull; Vol {Math.round((alarmCfg.volume ?? 0.75) * 100)}%
           </div>
         </div>
       </div>
+
+      {deptStats.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#0F2942]">
+            <Building2 className="h-4 w-4 text-[#1D6FA5]" aria-hidden="true" />
+            <span>Department-Wise Alert Summary (Click to Filter)</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {deptStats.map((d) => {
+              const isSelected = Boolean(d.department_id && departmentFilter === String(d.department_id));
+              return (
+                <button
+                  key={d.department_name}
+                  type="button"
+                  onClick={() =>
+                    setDepartmentFilter((prev) =>
+                      d.department_id && prev === String(d.department_id)
+                        ? ""
+                        : d.department_id
+                        ? String(d.department_id)
+                        : ""
+                    )
+                  }
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
+                    isSelected
+                      ? "border-[#1D6FA5] bg-sky-50 text-[#0F2942] ring-1 ring-[#1D6FA5]"
+                      : "border-slate-200 bg-[#F8FAFC] text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <span className="font-semibold">{d.department_name}</span>
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-900">
+                    W:{d.warning}
+                  </span>
+                  <span className="rounded bg-orange-100 px-1.5 py-0.5 font-semibold text-orange-900">
+                    H:{d.high_priority}
+                  </span>
+                  <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-900">
+                    C:{d.critical}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Filters & Mode Toggle */}
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -363,6 +463,7 @@ export default function AlertsPage() {
           >
             <option value="">All Classifications</option>
             <option value="WARNING">Yellow - Warning</option>
+            <option value="HIGH_PRIORITY">Orange - High Priority</option>
             <option value="CRITICAL">Red - Critical</option>
           </select>
           <select
@@ -505,6 +606,15 @@ export default function AlertsPage() {
                                 : ""}
                             </div>
                           )}
+                          {needsAck && a.escalation_due_at && (
+                            <div className="mt-1 text-[11px] font-semibold text-orange-800">
+                              {a.escalated_at
+                                ? `Escalated (${a.escalation_count || 1}) to ${
+                                    a.escalated_to_name || "Supervisor"
+                                  }`
+                                : `Escalates in ${formatEscalationCountdown(a.escalation_due_at)}`}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-700">
                           <div>{activeAssign?.assigned_doctor_name || "Unassigned"}</div>
@@ -517,14 +627,24 @@ export default function AlertsPage() {
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
                             {canAck && needsAck && (
-                              <button
-                                type="button"
-                                onClick={() => handleAcknowledge(a.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-sky-100"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                <span>Acknowledge</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAcknowledge(a.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-[#0F2942] hover:bg-sky-100"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  <span>Acknowledge</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEscalate(a.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2 py-1.5 text-xs font-semibold text-orange-900 hover:bg-orange-100"
+                                >
+                                  <ArrowUpRight className="h-3.5 w-3.5" />
+                                  <span>Escalate</span>
+                                </button>
+                              </>
                             )}
                             <button
                               type="button"

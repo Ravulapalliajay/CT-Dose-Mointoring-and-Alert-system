@@ -62,9 +62,13 @@ def default_audio_alarm_settings():
         "enabled": True,
         "volume": 0.75,
         "play_on_warning": True,
+        "play_on_high_priority": True,
         "play_on_critical": True,
+        "voice_announcements_enabled": True,
+        "high_priority_repeat_seconds": 8,
         "critical_repeat_seconds": 4,
         "snooze_minutes": 5,
+        "escalation_minutes": 5,
     }
 
 

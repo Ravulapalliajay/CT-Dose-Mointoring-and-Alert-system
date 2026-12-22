@@ -1,13 +1,15 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from accounts.models import Department, Hospital, User
 from alerts.models import AlarmEvent, DoseAlert
 from audit.models import AuditLog
 from dose_monitoring.models import DoseReferenceLevel
+from notifications.models import Notification
 from patients.models import Patient
 from scanners.models import CTScanner, ScanProtocol
 
@@ -224,3 +226,108 @@ class SmartAudioAlarmAndAlertCenterTests(APITestCase):
         ev_res = self.client.get("/api/alerts/alarm-events/")
         self.assertEqual(ev_res.status_code, status.HTTP_200_OK)
         self.assertGreaterEqual(len(ev_res.data), 4)
+
+    def test_four_level_classification_escalation_and_analytics(self):
+        # Enable 4-tier DRL thresholds: <=100% Normal, >100..125% Warning, >125..150% High Priority, >150% Critical
+        drl = DoseReferenceLevel.objects.get(scan_type="Chest CT")
+        drl.high_priority_percentage = Decimal("125.00")
+        drl.save()
+
+        # 1. Yellow WARNING: 11.5 mGy (115%) / 440 mGy*cm (110%)
+        r_warn = self.client.post(
+            "/api/scans/",
+            {
+                "patient": self.patient.id,
+                "scanner": self.scanner1.id,
+                "department": self.dept_a.id,
+                "protocol": self.protocol.id,
+                "scan_type": "Chest CT",
+                "body_region": "Chest",
+                "ctdivol": "11.50",
+                "dlp": "440.00",
+                "scan_date": "2026-12-21",
+            },
+            format="json",
+        )
+        self.assertEqual(r_warn.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r_warn.data["dose_classification"], "WARNING")
+
+        # 2. Orange HIGH_PRIORITY: 13.5 mGy (135%) / 520 mGy*cm (130%)
+        r_hp = self.client.post(
+            "/api/scans/",
+            {
+                "patient": self.patient.id,
+                "scanner": self.scanner1.id,
+                "department": self.dept_a.id,
+                "protocol": self.protocol.id,
+                "scan_type": "Chest CT",
+                "body_region": "Chest",
+                "ctdivol": "13.50",
+                "dlp": "520.00",
+                "scan_date": "2026-12-22",
+            },
+            format="json",
+        )
+        self.assertEqual(r_hp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r_hp.data["ctdivol_status"], "HIGH_PRIORITY")
+        self.assertEqual(r_hp.data["dlp_status"], "HIGH_PRIORITY")
+        self.assertEqual(r_hp.data["dose_classification"], "HIGH_PRIORITY")
+
+        # 3. Red CRITICAL: 16.5 mGy (165%) / 650 mGy*cm (162.5%) on dept_b
+        r_crit = self.client.post(
+            "/api/scans/",
+            {
+                "patient": self.patient.id,
+                "scanner": self.scanner2.id,
+                "department": self.dept_b.id,
+                "scan_type": "Chest CT",
+                "body_region": "Chest",
+                "ctdivol": "16.50",
+                "dlp": "650.00",
+                "scan_date": "2026-12-22",
+            },
+            format="json",
+        )
+        self.assertEqual(r_crit.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r_crit.data["dose_classification"], "CRITICAL")
+
+        # 4. Alarm config reflects active 4-level counts
+        cfg_res = self.client.get("/api/alerts/alarm-config/")
+        self.assertEqual(cfg_res.data["active_warning_count"], 1)
+        self.assertEqual(cfg_res.data["active_high_priority_count"], 1)
+        self.assertEqual(cfg_res.data["active_critical_count"], 1)
+
+        # 5. Simulate escalation timeout on the High Priority alert & check idempotency
+        hp_alert = DoseAlert.objects.get(id=r_hp.data["alert_info"]["id"])
+        hp_alert.escalation_due_at = timezone.now() - timedelta(minutes=1)
+        hp_alert.save(update_fields=["escalation_due_at"])
+
+        esc1 = self.client.post("/api/alerts/check-escalations/", {}, format="json")
+        self.assertEqual(esc1.status_code, status.HTTP_200_OK)
+        self.assertEqual(esc1.data["escalated_count"], 1)
+        self.assertTrue(
+            AlarmEvent.objects.filter(
+                alert=hp_alert, event_type=AlarmEvent.EventType.ESCALATED
+            ).exists()
+        )
+        self.assertTrue(
+            Notification.objects.filter(alert=hp_alert, title__startswith="ESCALATED").exists()
+        )
+        # Re-running check-escalations does NOT duplicate escalation notifications
+        esc2 = self.client.post("/api/alerts/check-escalations/", {}, format="json")
+        self.assertEqual(esc2.data["escalated_count"], 0)
+
+        # 6. Acknowledge one alert and verify Alarm Analytics summary + department stats
+        crit_id = r_crit.data["alert_info"]["id"]
+        self.client.patch(f"/api/alerts/{crit_id}/acknowledge/", {}, format="json")
+        analytics = self.client.get("/api/alerts/analytics/")
+        self.assertEqual(analytics.status_code, status.HTTP_200_OK)
+        summary = analytics.data["summary"]
+        self.assertEqual(summary["total_alarms"], 3)
+        self.assertEqual(summary["warning_alarms"], 1)
+        self.assertEqual(summary["high_priority_alarms"], 1)
+        self.assertEqual(summary["critical_alarms"], 1)
+        self.assertEqual(summary["acknowledged_alarms"], 1)
+        self.assertEqual(summary["unacknowledged_alarms"], 2)
+        self.assertEqual(summary["escalated_alarms"], 1)
+        self.assertEqual(len(analytics.data["department_stats"]), 2)
