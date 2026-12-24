@@ -20,16 +20,25 @@ export default function ScanPatientQRScreen({ navigation }: any) {
   const [error, setError] = useState("");
   const [manualToken, setManualToken] = useState("");
 
+  const extractToken = (raw: string): string => {
+    const t = raw.trim();
+    if (t.includes("/qr/scan/")) {
+      return t.split("/qr/scan/")[1].split(/[?#]/)[0].replace(/\/+$/, "");
+    }
+    const m = t.match(/(QR-[A-Za-z0-9_-]+)/);
+    return m ? m[1] : t;
+  };
+
   const verifyQrToken = async (token: string) => {
-    const clean = token.trim();
+    const clean = extractToken(token);
     if (!clean) {
-      setError("Please scan or enter a valid QR identifier.");
+      setError("Please scan or enter a valid QR identifier or protected scan URL.");
       return;
     }
     setError("");
     setVerifying(true);
     try {
-      const res = await api.post("/qr/verify/", { qr_identifier: clean });
+      const res = await api.get(`/qr/scan/${encodeURIComponent(clean)}/`);
       navigation.navigate("QRPatientProfile", { qrData: res.data });
     } catch (err: any) {
       if (!err?.response) {

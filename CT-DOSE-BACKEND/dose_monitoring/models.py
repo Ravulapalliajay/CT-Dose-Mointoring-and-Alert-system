@@ -4,6 +4,7 @@ from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from accounts.models import Hospital
+from patients.models import Patient
 from scanners.models import CTScanner, ScanProtocol
 
 
@@ -212,4 +213,34 @@ class DoseReferenceLevel(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.scan_type} / {self.patient_group})"
+
+
+class DoseRecord(models.Model):
+    """Normalized radiation dose record per CT scan acquisition."""
+
+    patient = models.ForeignKey(
+        Patient, on_delete=models.CASCADE, related_name="dose_records"
+    )
+    scan = models.OneToOneField(
+        "scans.CTScan", on_delete=models.CASCADE, related_name="dose_record"
+    )
+    ctdivol = models.DecimalField(max_digits=10, decimal_places=2)
+    dlp = models.DecimalField(max_digits=12, decimal_places=2)
+    scan_type = models.CharField(max_length=120, db_index=True)
+    body_region = models.CharField(max_length=120, blank=True)
+    scanner_model = models.CharField(max_length=160, blank=True)
+    scan_date = models.DateField(db_index=True)
+    scan_time = models.TimeField()
+    dose_status = models.CharField(max_length=20, default="NORMAL", db_index=True)
+    ctdivol_reference = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    dlp_reference = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "DoseRecords"
+        ordering = ["-scan_date", "-scan_time", "-id"]
+
+    def __str__(self):
+        return f"DoseRecord {self.scan.scan_id} ({self.dose_status})"
 

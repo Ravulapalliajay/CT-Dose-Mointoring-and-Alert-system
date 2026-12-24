@@ -1,0 +1,13 @@
+{
+  "name": "ct-doseguard-appium-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Appium WebDriverIO + Mobile E2E suite (300+ cases) for CT DoseGuard Expo React Native Mobile App with Excel reporting.",
+  "scripts": {
+    "test": "node tests/login-tests.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "webdriverio": "^9.7.0"
+  }
+}

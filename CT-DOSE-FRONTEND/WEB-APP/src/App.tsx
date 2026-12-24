@@ -24,6 +24,7 @@ import QRGeneratePage from "./pages/QRGeneratePage";
 import QRDetailsPage from "./pages/QRDetailsPage";
 import QRPrintCardPage from "./pages/QRPrintCardPage";
 import QRVerifyPage from "./pages/QRVerifyPage";
+import QRPatientMedicalRecordPage from "./pages/QRPatientMedicalRecordPage";
 import QRAccessHistoryPage from "./pages/QRAccessHistoryPage";
 import { UserRole } from "./types";
 
@@ -43,7 +44,12 @@ function ProtectedRoute({
     );
   }
   if (!user) {
-    return <Navigate to="/login" replace />;
+    const next = `${window.location.pathname}${window.location.search}`;
+    const loginTarget =
+      next && next !== "/" && next !== "/login"
+        ? `/login?next=${encodeURIComponent(next)}`
+        : "/login";
+    return <Navigate to={loginTarget} replace />;
   }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return <Navigate to="/" replace />;
@@ -114,6 +120,7 @@ export default function App() {
             />
             <Route path="qr-records/:qrId" element={<QRDetailsPage />} />
             <Route path="qr-records/:qrId/print" element={<QRPrintCardPage />} />
+            <Route path="qr/scan/:token" element={<QRPatientMedicalRecordPage />} />
             <Route
               path="settings"
               element={

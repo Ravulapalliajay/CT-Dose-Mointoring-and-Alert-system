@@ -9,6 +9,7 @@ from accounts.models import User
 from accounts.permissions import IsActiveAuthenticated, IsAdminOrTechnician
 from alerts.services import evaluate_and_sync_scan_alert
 from audit.utils import log_audit
+from config.cache_utils import build_analytics_cache_key, get_or_set_singleflight
 from dose_monitoring.services import (
     classify_vatrack_age_class,
     compute_age_months,
@@ -89,6 +90,15 @@ class CTScanViewSet(viewsets.ModelViewSet):
         if dataset_source:
             qs = qs.filter(dataset_source=dataset_source)
         return qs
+
+    def list(self, request, *args, **kwargs):
+        cache_key = build_analytics_cache_key("scans_list", request.user, request.query_params, request.get_host())
+        payload = get_or_set_singleflight(
+            cache_key,
+            lambda: super(CTScanViewSet, self).list(request, *args, **kwargs).data,
+            ttl=300,
+        )
+        return Response(payload)
 
     def perform_create(self, serializer):
         patient = serializer.validated_data["patient"]

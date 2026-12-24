@@ -2,6 +2,7 @@ from datetime import timedelta
 from django.utils import timezone
 from accounts.models import Hospital, User
 from audit.utils import log_audit
+from dose_monitoring.models import DoseRecord
 from dose_monitoring.services import evaluate_dose_against_drl
 from notifications.models import Notification
 from notifications.services import dispatch_alert_notifications
@@ -119,6 +120,23 @@ def evaluate_and_sync_scan_alert(scan, actor=None, send_notifications: bool = Tr
     scan.dlp_status = evaluation["dlp_status"]
     scan.dose_classification = category
     scan.save(update_fields=["ctdivol_status", "dlp_status", "dose_classification"])
+
+    DoseRecord.objects.update_or_create(
+        scan=scan,
+        defaults={
+            "patient": scan.patient,
+            "ctdivol": scan.ctdivol,
+            "dlp": scan.dlp,
+            "scan_type": scan.scan_type,
+            "body_region": scan.body_region,
+            "scanner_model": scan.scanner.model_name or scan.scanner.name,
+            "scan_date": scan.scan_date,
+            "scan_time": scan.scan_time,
+            "dose_status": category,
+            "ctdivol_reference": evaluation["reference_ctdivol"],
+            "dlp_reference": evaluation["reference_dlp"],
+        },
+    )
 
     existing_alert = DoseAlert.objects.filter(scan=scan).first()
 

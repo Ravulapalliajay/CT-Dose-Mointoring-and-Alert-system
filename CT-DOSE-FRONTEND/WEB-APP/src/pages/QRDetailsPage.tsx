@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Download, Printer, RefreshCw, ShieldOff } from "lucide-react";
+import { Download, FileHeart, Power, Printer, RefreshCw, ShieldOff } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import api from "../services/api";
 import QRSubNav from "../components/QRSubNav";
@@ -11,6 +11,7 @@ export default function QRDetailsPage() {
   const { qrId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isAdmin = user?.role === "ADMIN";
   const canManage = Boolean(user && ["ADMIN", "TECHNICIAN"].includes(user.role));
 
   const [qr, setQr] = useState<PatientQRCode | null>(null);
@@ -39,6 +40,14 @@ export default function QRDetailsPage() {
     loadDetail();
   };
 
+  const handleToggleStatus = async () => {
+    if (!qr) return;
+    await api.post(`/qr/toggle-status/${qr.id}/`, {
+      status: qr.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
+    });
+    loadDetail();
+  };
+
   const handleRegenerate = async () => {
     if (!qr) return;
     const res = await api.post<PatientQRCode>(`/qr/regenerate/${qr.id}/`, {});
@@ -59,11 +68,18 @@ export default function QRDetailsPage() {
         <>
           <div className="flex flex-col gap-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm md:flex-row">
             <div className="flex flex-col items-center gap-3">
-              <QRCodeImage value={qr.qr_identifier} size={200} alt={`QR ${qr.patient_code}`} />
+              <QRCodeImage
+                value={qr.scan_url || qr.qr_identifier}
+                size={200}
+                alt={`QR ${qr.patient_code}`}
+                encodeUrl={!qr.scan_url}
+              />
               <span
                 className={`rounded-full px-3 py-1 text-xs font-semibold ${
                   qr.status === "ACTIVE"
                     ? "bg-emerald-50 text-emerald-700"
+                    : qr.status === "INACTIVE"
+                    ? "bg-amber-50 text-amber-800"
                     : "bg-rose-50 text-rose-700"
                 }`}
               >
@@ -98,6 +114,15 @@ export default function QRDetailsPage() {
               </p>
 
               <div className="flex flex-wrap gap-2 pt-2">
+                {qr.status === "ACTIVE" && (
+                  <Link
+                    to={`/qr/scan/${qr.qr_identifier}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2942] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D6FA5]"
+                  >
+                    <FileHeart className="h-4 w-4" />
+                    <span>Open Medical &amp; Dose Record</span>
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => downloadQRCodePng(qr.qr_identifier, qr.patient_code)}
@@ -113,25 +138,35 @@ export default function QRDetailsPage() {
                   <Printer className="h-4 w-4" />
                   <span>Print QR Card</span>
                 </Link>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleRegenerate}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    <span>Regenerate QR Code</span>
+                  </button>
+                )}
+                {canManage && (qr.status === "ACTIVE" || qr.status === "INACTIVE") && (
+                  <button
+                    type="button"
+                    onClick={handleToggleStatus}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Power className="h-4 w-4" />
+                    <span>{qr.status === "ACTIVE" ? "Set Inactive" : "Activate QR"}</span>
+                  </button>
+                )}
                 {canManage && qr.status === "ACTIVE" && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleRegenerate}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                      <span>Regenerate QR Code</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRevoke}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-                    >
-                      <ShieldOff className="h-4 w-4" />
-                      <span>Revoke QR Code</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={handleRevoke}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    <ShieldOff className="h-4 w-4" />
+                    <span>Revoke QR Code</span>
+                  </button>
                 )}
               </div>
             </div>

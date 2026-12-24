@@ -34,6 +34,7 @@ class Patient(models.Model):
     )
     contact_phone = models.CharField(max_length=40, blank=True)
     contact_email = models.EmailField(blank=True)
+    address = models.TextField(blank=True)
     hospital_registration_number = models.CharField(max_length=64, unique=True)
     hospital = models.ForeignKey(
         Hospital, on_delete=models.CASCADE, related_name="patients"
@@ -71,4 +72,32 @@ class Patient(models.Model):
 
     def __str__(self):
         return f"{self.patient_id} - {self.full_name}"
+
+
+class MedicalRecord(models.Model):
+    """Clinical background linked one-to-one with a patient record."""
+
+    patient = models.OneToOneField(
+        Patient, on_delete=models.CASCADE, related_name="medical_record"
+    )
+    medical_record_number = models.CharField(max_length=64, unique=True)
+    clinical_indication = models.TextField(blank=True)
+    previous_medical_history = models.TextField(blank=True)
+    allergies = models.TextField(blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_medical_records",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "MedicalRecords"
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return f"MRN {self.medical_record_number} ({self.patient.patient_id})"
 

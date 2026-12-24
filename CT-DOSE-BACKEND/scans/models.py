@@ -127,6 +127,7 @@ class CTScan(models.Model):
     referring_doctor = models.ForeignKey(
         Doctor, on_delete=models.SET_NULL, null=True, blank=True, related_name="scans"
     )
+    radiologist_name = models.CharField(max_length=120, blank=True)
     technician = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

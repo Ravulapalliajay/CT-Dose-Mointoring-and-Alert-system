@@ -85,6 +85,9 @@ if USE_SQLITE:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
+            "OPTIONS": {
+                "timeout": 30,
+            },
         }
     }
 else:
@@ -142,10 +145,10 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.UserRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "anon": "60/minute",
-        "user": "300/minute",
-        "login": "10/minute",
-        "qr_verify": "60/minute",
+        "anon": os.getenv("DRF_THROTTLE_ANON", "60/minute"),
+        "user": os.getenv("DRF_THROTTLE_USER", "300/minute"),
+        "login": os.getenv("DRF_THROTTLE_LOGIN", "10/minute"),
+        "qr_verify": os.getenv("DRF_THROTTLE_QR_VERIFY", "60/minute"),
     },
     "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
 }
@@ -174,7 +177,7 @@ CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,http://localhost:8081,http://127.0.0.1:8081",
     ).split(",")
     if origin.strip()
 ]

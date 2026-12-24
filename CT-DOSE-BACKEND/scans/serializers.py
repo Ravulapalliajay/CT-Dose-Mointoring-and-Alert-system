@@ -10,12 +10,15 @@ class CTScanSerializer(serializers.ModelSerializer):
     scanner_name = serializers.CharField(source="scanner.name", read_only=True)
     scanner_model = serializers.SerializerMethodField()
     scanner_manufacturer = serializers.CharField(source="scanner.manufacturer", read_only=True)
+    hospital_name = serializers.CharField(source="hospital.name", read_only=True)
     department_name = serializers.CharField(source="department.name", read_only=True)
     protocol_display = serializers.SerializerMethodField()
     referring_doctor_name = serializers.CharField(
         source="referring_doctor.full_name", read_only=True
     )
     technician_name = serializers.CharField(source="technician.full_name", read_only=True)
+    radiologist_display = serializers.SerializerMethodField()
+    scan_description = serializers.SerializerMethodField()
     alert_info = serializers.SerializerMethodField()
     drl_comparison = serializers.SerializerMethodField()
 
@@ -32,6 +35,7 @@ class CTScanSerializer(serializers.ModelSerializer):
             "patient_code",
             "patient_name",
             "hospital",
+            "hospital_name",
             "department",
             "department_name",
             "scanner",
@@ -46,6 +50,7 @@ class CTScanSerializer(serializers.ModelSerializer):
             "scan_type",
             "body_region",
             "series_description",
+            "scan_description",
             "age_class",
             "edrl_status",
             "ctdivol_status",
@@ -60,6 +65,8 @@ class CTScanSerializer(serializers.ModelSerializer):
             "phase_details",
             "referring_doctor",
             "referring_doctor_name",
+            "radiologist_name",
+            "radiologist_display",
             "technician",
             "technician_name",
             "notes",
@@ -95,6 +102,19 @@ class CTScanSerializer(serializers.ModelSerializer):
             return obj.protocol.name
         return obj.protocol_name or "Standard Protocol"
 
+    def get_radiologist_display(self, obj):
+        if obj.radiologist_name:
+            return obj.radiologist_name
+        if obj.referring_doctor:
+            return obj.referring_doctor.full_name
+        return "Duty Radiologist"
+
+    def get_scan_description(self, obj):
+        parts = [p for p in (obj.series_description, obj.notes) if p and str(p).strip()]
+        if parts:
+            return " — ".join(parts)
+        return f"{obj.scan_type} ({obj.body_region})"
+
     def get_alert_info(self, obj):
         alert = getattr(obj, "alert", None)
         if not alert:
@@ -115,6 +135,15 @@ class CTScanSerializer(serializers.ModelSerializer):
             "trigger_reason": alert.trigger_reason,
         }
 
+    def _get_active_drls(self):
+        ctx_drls = self.context.get("active_drls") if isinstance(self.context, dict) else None
+        if ctx_drls is not None:
+            return ctx_drls
+        if not hasattr(self, "_cached_active_drls"):
+            from dose_monitoring.models import DoseReferenceLevel
+            self._cached_active_drls = list(DoseReferenceLevel.objects.filter(is_active=True).order_by("id"))
+        return self._cached_active_drls
+
     def get_drl_comparison(self, obj):
         ev = evaluate_dose_against_drl(
             ctdivol=obj.ctdivol,
@@ -126,6 +155,7 @@ class CTScanSerializer(serializers.ModelSerializer):
             body_region=obj.body_region,
             patient_group=obj.patient_group,
             age_group=obj.age_class or "ANY",
+            active_drls=self._get_active_drls(),
         )
         drl = ev["reference_level"]
         return {

@@ -51,13 +51,28 @@ export interface Patient {
   age?: number | null;
   sex: string;
   contact_phone?: string;
+  contact_email?: string;
+  address?: string;
   hospital_registration_number: string;
+  medical_record_number?: string;
+  clinical_indication?: string;
+  previous_medical_history?: string;
+  allergies?: string;
   hospital: number;
+  hospital_name?: string;
   department?: number | null;
   department_name?: string;
   referring_doctor?: number | null;
   referring_doctor_name?: string;
   registration_date: string;
+  active_qr?: {
+    id: number;
+    qr_identifier: string;
+    status: "ACTIVE" | "INACTIVE" | "REVOKED" | "EXPIRED";
+    created_at: string;
+    scan_url: string;
+    download_url: string;
+  } | null;
   total_scans: number;
   cumulative_ctdivol: number;
   cumulative_dlp: number;
@@ -304,10 +319,14 @@ export interface PatientQRCode {
   patient: number;
   patient_code: string;
   patient_name: string;
+  patient_registration_date?: string;
   hospital_name?: string;
   department_name?: string;
+  medical_record_number?: string;
   qr_identifier: string;
-  status: "ACTIVE" | "REVOKED" | "EXPIRED";
+  scan_url?: string;
+  download_url?: string;
+  status: "ACTIVE" | "INACTIVE" | "REVOKED" | "EXPIRED";
   created_by?: number | null;
   created_by_name?: string;
   revoked_by?: number | null;
@@ -328,8 +347,8 @@ export interface QRAccessLog {
   accessed_by_name: string;
   accessed_by_role?: string | null;
   access_time: string;
-  access_status: "SUCCESS" | "INVALID" | "REVOKED" | "EXPIRED" | "UNAUTHORIZED";
-  action: "GENERATE" | "VERIFY" | "REVOKE" | "REGENERATE" | "VIEW";
+  access_status: "SUCCESS" | "INVALID" | "INACTIVE" | "REVOKED" | "EXPIRED" | "UNAUTHORIZED";
+  action: "GENERATE" | "VERIFY" | "REVOKE" | "DEACTIVATE" | "ACTIVATE" | "REGENERATE" | "DOWNLOAD" | "VIEW";
   details: string;
   ip_address?: string | null;
 }
@@ -337,24 +356,83 @@ export interface QRAccessLog {
 export interface QRVerifyResponse {
   qr_status: string;
   qr_id: number;
+  qr_identifier?: string;
   qr_created_at: string;
+  scan_url?: string;
+  download_url?: string;
   patient: {
     id: number;
     patient_id: string;
     full_name: string;
+    date_of_birth?: string | null;
+    age?: number | null;
+    sex?: string;
+    gender?: string;
+    contact_phone?: string;
+    contact_email?: string;
+    address?: string;
+    hospital_name?: string;
     hospital_registration_number: string;
     registration_date: string;
     department_name?: string | null;
     referring_doctor_name?: string | null;
   };
-  latest_scan: CTScan | null;
-  scans: CTScan[];
+  medical_info?: {
+    medical_record_number: string;
+    referring_doctor_name: string;
+    department_name: string;
+    clinical_indication: string;
+    previous_medical_history: string;
+    allergies: string;
+  };
+  latest_scan: (CTScan & {
+    hospital_name?: string;
+    scanner_model?: string;
+    radiologist_name?: string;
+    radiologist_display?: string;
+    scan_description?: string;
+  }) | null;
+  scans: Array<CTScan & {
+    hospital_name?: string;
+    scanner_model?: string;
+    radiologist_name?: string;
+    radiologist_display?: string;
+    scan_description?: string;
+  }>;
+  dose_records?: Array<{
+    scan_id: string;
+    scan_date: string;
+    scan_time: string;
+    scan_type: string;
+    body_region: string;
+    scanner_model: string;
+    ctdivol: number;
+    dlp: number;
+    dose_status: string;
+    ctdivol_status: string;
+    dlp_status: string;
+    ctdivol_reference?: number | null;
+    dlp_reference?: number | null;
+  }>;
   dose_monitoring: {
     total_scans: number;
+    latest_ctdivol?: number;
+    latest_dlp?: number;
+    highest_ctdivol?: number;
+    highest_dlp?: number;
     cumulative_ctdivol: number;
     cumulative_dlp: number;
     average_ctdivol: number;
     average_dlp: number;
+    dose_status?: string;
+    historical_series?: Array<{
+      scan_id: string;
+      scan_date: string;
+      scan_type: string;
+      ctdivol: number;
+      dlp: number;
+      dose_status?: string;
+    }>;
     alerts: DoseAlert[];
     active_alerts_count: number;
   };

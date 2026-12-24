@@ -29,6 +29,10 @@ yarn-error.log*
 # Test artifacts (keep TEST_RESULTS.md tracked)
 test-results/*.txt
 test-results/*.json
+selenium-tests/reports/
+appium-tests/reports/
+security-tests/reports/
+load-tests/reports/
 
 # OS & Editor
 .DS_Store

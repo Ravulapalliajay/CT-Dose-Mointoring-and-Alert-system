@@ -16,6 +16,7 @@ def generate_secure_qr_identifier() -> str:
 class PatientQRCode(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Active"
+        INACTIVE = "INACTIVE", "Inactive"
         REVOKED = "REVOKED", "Revoked"
         EXPIRED = "EXPIRED", "Expired"
 
@@ -68,6 +69,7 @@ class QRAccessLog(models.Model):
     class AccessStatus(models.TextChoices):
         SUCCESS = "SUCCESS", "Success"
         INVALID = "INVALID", "Invalid"
+        INACTIVE = "INACTIVE", "Inactive"
         REVOKED = "REVOKED", "Revoked"
         EXPIRED = "EXPIRED", "Expired"
         UNAUTHORIZED = "UNAUTHORIZED", "Unauthorized"
@@ -76,7 +78,10 @@ class QRAccessLog(models.Model):
         GENERATE = "GENERATE", "Generate"
         VERIFY = "VERIFY", "Verify"
         REVOKE = "REVOKE", "Revoke"
+        DEACTIVATE = "DEACTIVATE", "Deactivate"
+        ACTIVATE = "ACTIVATE", "Activate"
         REGENERATE = "REGENERATE", "Regenerate"
+        DOWNLOAD = "DOWNLOAD", "Download"
         VIEW = "VIEW", "View"
 
     patient_qr = models.ForeignKey(

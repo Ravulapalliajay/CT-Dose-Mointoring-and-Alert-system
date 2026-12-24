@@ -1,5 +1,7 @@
 from django.contrib import admin
 from django.db import connection
+from django.db.backends.signals import connection_created
+from django.dispatch import receiver
 from django.http import JsonResponse
 from django.urls import include, path
 from drf_spectacular.views import (
@@ -7,6 +9,20 @@ from drf_spectacular.views import (
     SpectacularRedocView,
     SpectacularSwaggerView,
 )
+
+
+@receiver(connection_created)
+def _configure_sqlite_wal(sender, connection, **kwargs):
+    if connection.vendor == "sqlite":
+        with connection.cursor() as cursor:
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA synchronous=NORMAL;")
+            cursor.execute("PRAGMA busy_timeout=30000;")
+
+
+from .cache_utils import register_analytics_cache_signals  # noqa: E402
+
+register_analytics_cache_signals()
 
 
 def health_check(_request):

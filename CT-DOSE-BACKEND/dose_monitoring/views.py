@@ -1,4 +1,5 @@
 from collections import defaultdict
+from django.core.cache import cache
 from django.db.models import Avg, Count, Q
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
@@ -10,6 +11,7 @@ from accounts.permissions import IsActiveAuthenticated, IsAdminOrReadOnly, IsAdm
 from alerts.models import DoseAlert
 from alerts.serializers import DoseAlertSerializer
 from audit.utils import log_audit
+from config.cache_utils import build_analytics_cache_key, get_or_set_singleflight
 from patients.models import Patient
 from scanners.models import CTScanner
 from scans.models import CTScan
@@ -323,6 +325,18 @@ class DoseAnalyticsView(APIView):
     def get(self, request):
         params = request.query_params.copy()
         params.setdefault("dataset_source", "HOSPITAL_DEMO")
+        cache_key = build_analytics_cache_key("dose_analytics", request.user, params)
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
+        def _compute():
+            return self._build_payload(request, params)
+
+        payload = get_or_set_singleflight(cache_key, _compute, ttl=300)
+        return Response(payload)
+
+    def _build_payload(self, request, params):
         scans_qs = _scope_scans_for_user(
             CTScan.objects.select_related(
                 "patient", "scanner", "protocol", "department", "alert", "referring_doctor"
@@ -372,6 +386,7 @@ class DoseAnalyticsView(APIView):
         ]
 
         # Dose trends & scan categories by scan_type (bar & pie charts)
+        active_drls = list(DoseReferenceLevel.objects.filter(is_active=True).order_by("id"))
         total_scans_count = scans_qs.count()
         type_rows = (
             scans_qs.values("scan_type")
@@ -396,9 +411,8 @@ class DoseAnalyticsView(APIView):
         scan_categories = []
         for row in type_rows:
             st = row["scan_type"]
-            drl = DoseReferenceLevel.objects.filter(
-                scan_type__iexact=st, is_active=True
-            ).first()
+            st_l = (st or "").lower()
+            drl = next((d for d in active_drls if (d.scan_type or "").lower() == st_l), None)
             dose_trends.append(
                 {
                     "scan_type": st,
@@ -449,37 +463,54 @@ class DoseAnalyticsView(APIView):
             for r in scanner_rows
         ]
 
-        # Protocol-wise comparison
+        # Protocol-wise comparison (aggregated cleanly without full model hydration)
+        proto_rows = (
+            scans_qs.values(
+                "protocol_id",
+                "protocol__name",
+                "protocol_name",
+                "scan_type",
+                "body_region",
+                "patient_group",
+                "age_class",
+                "hospital_id",
+                "scanner_id",
+                "dose_classification",
+                "ctdivol",
+                "dlp",
+            )
+        )
         protocol_groups = defaultdict(list)
-        for s in scans_qs:
-            key = s.protocol.name if s.protocol else (s.protocol_name or s.scan_type)
+        for s in proto_rows:
+            key = s["protocol__name"] or s["protocol_name"] or s["scan_type"]
             protocol_groups[key].append(s)
 
         protocol_comparisons = []
         for pname, plist in protocol_groups.items():
-            avg_c = sum(float(x.ctdivol) for x in plist) / len(plist)
-            avg_d = sum(float(x.dlp) for x in plist) / len(plist)
+            avg_c = sum(float(x["ctdivol"]) for x in plist) / len(plist)
+            avg_d = sum(float(x["dlp"]) for x in plist) / len(plist)
             sample = plist[0]
             ev = evaluate_dose_against_drl(
-                ctdivol=sample.ctdivol,
-                dlp=sample.dlp,
-                hospital_id=sample.hospital_id,
-                protocol=sample.protocol,
-                scanner=sample.scanner,
-                scan_type=sample.scan_type,
-                body_region=sample.body_region,
-                patient_group=sample.patient_group,
-                age_group=sample.age_class or "ANY",
+                ctdivol=sample["ctdivol"],
+                dlp=sample["dlp"],
+                hospital_id=sample["hospital_id"],
+                protocol=sample["protocol_id"],
+                scanner=sample["scanner_id"],
+                scan_type=sample["scan_type"],
+                body_region=sample["body_region"],
+                patient_group=sample["patient_group"],
+                age_group=sample["age_class"] or "ANY",
+                active_drls=active_drls,
             )
             drl = ev["reference_level"]
             protocol_comparisons.append(
                 {
                     "protocol_name": pname,
-                    "scan_type": sample.scan_type,
+                    "scan_type": sample["scan_type"],
                     "scan_count": len(plist),
-                    "normal_count": sum(1 for x in plist if x.dose_classification == "NORMAL"),
-                    "warning_count": sum(1 for x in plist if x.dose_classification == "WARNING"),
-                    "critical_count": sum(1 for x in plist if x.dose_classification == "CRITICAL"),
+                    "normal_count": sum(1 for x in plist if x["dose_classification"] == "NORMAL"),
+                    "warning_count": sum(1 for x in plist if x["dose_classification"] == "WARNING"),
+                    "critical_count": sum(1 for x in plist if x["dose_classification"] == "CRITICAL"),
                     "avg_ctdivol": round(avg_c, 2),
                     "avg_dlp": round(avg_d, 2),
                     "ref_ctdivol": float(drl.ctdivol_warning) if drl and drl.ctdivol_warning is not None else None,
@@ -509,8 +540,7 @@ class DoseAnalyticsView(APIView):
             many=True,
         ).data
 
-        return Response(
-            {
+        payload = {
                 "kpis": {
                     "total_patients": patients_qs.count(),
                     "total_scans": total_scans_count,
@@ -536,7 +566,7 @@ class DoseAnalyticsView(APIView):
                 "recent_scans": recent_scans,
                 "recent_alerts": recent_alerts,
             }
-        )
+        return payload
 
 
 class VATrackAnalyticsView(APIView):
@@ -548,7 +578,13 @@ class VATrackAnalyticsView(APIView):
     permission_classes = [IsActiveAuthenticated]
 
     def get(self, request):
-        return Response(get_vatrack_analytics_payload(request.query_params))
+        cache_key = build_analytics_cache_key("vatrack", request.user, request.query_params)
+        payload = get_or_set_singleflight(
+            cache_key,
+            lambda: get_vatrack_analytics_payload(request.query_params),
+            ttl=300,
+        )
+        return Response(payload)
 
 
 class VATrackCSVImportView(APIView):

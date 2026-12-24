@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import HospitalLogo from "../components/HospitalLogo";
@@ -9,6 +9,10 @@ import api from "../services/api";
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const nextRaw = searchParams.get("next") || (location.state as { from?: string } | null)?.from || "/";
+  const nextPath = nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : "/";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,7 +38,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await login(email.trim(), password, rememberMe);
-      navigate("/");
+      navigate(nextPath, { replace: true });
     } catch (err: any) {
       setError(
         err.response?.data?.message ||
@@ -72,7 +76,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await login(demoEmail, demoPassword, rememberMe);
-      navigate("/");
+      navigate(nextPath, { replace: true });
     } catch (err: any) {
       setError(
         err.response?.data?.message ||

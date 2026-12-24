@@ -160,81 +160,145 @@ def resolve_applicable_drl(
     body_region: str = "",
     patient_group: str = "ADULT",
     age_group: str = "ANY",
+    active_drls=None,
 ):
-    base_qs = DoseReferenceLevel.objects.filter(is_active=True)
+    if active_drls is None:
+        drls = list(DoseReferenceLevel.objects.filter(is_active=True).order_by("id"))
+    else:
+        drls = active_drls
+
     if hospital_id:
-        base_qs = base_qs.filter(hospital_id=hospital_id)
+        drls = [d for d in drls if d.hospital_id == hospital_id]
+
+    protocol_id = getattr(protocol, "id", protocol)
+    scanner_id = getattr(scanner, "id", scanner)
+    st_lower = (scan_type or "").lower()
+    br_lower = (body_region or "").lower()
 
     norm_age = _normalize_age_group(age_group=age_group)
     age_order = [norm_age, "ANY"] if norm_age != "ANY" else ["ANY"]
 
-    for ag in age_order:
-        candidates = []
-        if protocol and scanner:
-            candidates.append(
-                base_qs.filter(
-                    protocol=protocol, scanner=scanner, patient_group=patient_group, age_group=ag
-                ).first()
-            )
-        if protocol:
-            candidates.append(
-                base_qs.filter(
-                    protocol=protocol, scanner__isnull=True, patient_group=patient_group, age_group=ag
-                ).first()
-            )
-            candidates.append(
-                base_qs.filter(protocol=protocol, patient_group=patient_group, age_group=ag).first()
-            )
-            if ag == "ANY":
-                candidates.append(base_qs.filter(protocol=protocol, age_group="ANY").first())
-        if scan_type and body_region and scanner:
-            candidates.append(
-                base_qs.filter(
-                    scan_type__iexact=scan_type,
-                    body_region__iexact=body_region,
-                    scanner=scanner,
-                    patient_group=patient_group,
-                    age_group=ag,
-                ).first()
-            )
-        if scan_type and scanner:
-            candidates.append(
-                base_qs.filter(
-                    scan_type__iexact=scan_type,
-                    scanner=scanner,
-                    patient_group=patient_group,
-                    age_group=ag,
-                ).first()
-            )
-        if scan_type and body_region:
-            candidates.append(
-                base_qs.filter(
-                    scan_type__iexact=scan_type,
-                    body_region__iexact=body_region,
-                    scanner__isnull=True,
-                    patient_group=patient_group,
-                    age_group=ag,
-                ).first()
-            )
-        if scan_type:
-            candidates.append(
-                base_qs.filter(
-                    scan_type__iexact=scan_type,
-                    patient_group=patient_group,
-                    age_group=ag,
-                )
-                .order_by("-scanner_id", "-protocol_id")
-                .first()
-            )
-            candidates.append(
-                base_qs.filter(Q(scan_type__iexact=scan_type), age_group=ag)
-                .order_by("-scanner_id", "-protocol_id")
-                .first()
-            )
+    drls_by_hw = sorted(
+        drls,
+        key=lambda d: (-(d.scanner_id or -1), -(d.protocol_id or -1)),
+    )
 
-        for match in candidates:
-            if match is not None:
-                return match
+    for ag in age_order:
+        if protocol_id and scanner_id:
+            m = next(
+                (
+                    d
+                    for d in drls
+                    if d.protocol_id == protocol_id
+                    and d.scanner_id == scanner_id
+                    and d.patient_group == patient_group
+                    and d.age_group == ag
+                ),
+                None,
+            )
+            if m is not None:
+                return m
+        if protocol_id:
+            for m in (
+                next(
+                    (
+                        d
+                        for d in drls
+                        if d.protocol_id == protocol_id
+                        and d.scanner_id is None
+                        and d.patient_group == patient_group
+                        and d.age_group == ag
+                    ),
+                    None,
+                ),
+                next(
+                    (
+                        d
+                        for d in drls
+                        if d.protocol_id == protocol_id
+                        and d.patient_group == patient_group
+                        and d.age_group == ag
+                    ),
+                    None,
+                ),
+                next(
+                    (
+                        d
+                        for d in drls
+                        if ag == "ANY" and d.protocol_id == protocol_id and d.age_group == "ANY"
+                    ),
+                    None,
+                ),
+            ):
+                if m is not None:
+                    return m
+        if st_lower and br_lower and scanner_id:
+            m = next(
+                (
+                    d
+                    for d in drls
+                    if (d.scan_type or "").lower() == st_lower
+                    and (d.body_region or "").lower() == br_lower
+                    and d.scanner_id == scanner_id
+                    and d.patient_group == patient_group
+                    and d.age_group == ag
+                ),
+                None,
+            )
+            if m is not None:
+                return m
+        if st_lower and scanner_id:
+            m = next(
+                (
+                    d
+                    for d in drls
+                    if (d.scan_type or "").lower() == st_lower
+                    and d.scanner_id == scanner_id
+                    and d.patient_group == patient_group
+                    and d.age_group == ag
+                ),
+                None,
+            )
+            if m is not None:
+                return m
+        if st_lower and br_lower:
+            m = next(
+                (
+                    d
+                    for d in drls
+                    if (d.scan_type or "").lower() == st_lower
+                    and (d.body_region or "").lower() == br_lower
+                    and d.scanner_id is None
+                    and d.patient_group == patient_group
+                    and d.age_group == ag
+                ),
+                None,
+            )
+            if m is not None:
+                return m
+        if st_lower:
+            m = next(
+                (
+                    d
+                    for d in drls_by_hw
+                    if (d.scan_type or "").lower() == st_lower
+                    and d.patient_group == patient_group
+                    and d.age_group == ag
+                ),
+                None,
+            )
+            if m is not None:
+                return m
+            m = next(
+                (
+                    d
+                    for d in drls_by_hw
+                    if (d.scan_type or "").lower() == st_lower and d.age_group == ag
+                ),
+                None,
+            )
+            if m is not None:
+                return m
     return None
 
 
@@ -271,6 +335,7 @@ def evaluate_dose_against_drl(
     body_region: str = "",
     patient_group: str = "ADULT",
     age_group: str = "ANY",
+    active_drls=None,
 ):
     drl = resolve_applicable_drl(
         hospital_id=hospital_id,
@@ -280,6 +345,7 @@ def evaluate_dose_against_drl(
         body_region=body_region,
         patient_group=patient_group,
         age_group=age_group,
+        active_drls=active_drls,
     )
 
     if drl is None:

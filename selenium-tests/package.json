@@ -1,0 +1,13 @@
+{
+  "name": "ct-doseguard-selenium-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Selenium WebDriver E2E test suite (300+ cases) for CT DoseGuard Web Frontend with Excel reporting.",
+  "scripts": {
+    "test": "node tests/login-tests.js"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "selenium-webdriver": "^4.27.0"
+  }
+}

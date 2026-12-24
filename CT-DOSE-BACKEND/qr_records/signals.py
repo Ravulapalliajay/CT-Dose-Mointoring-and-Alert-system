@@ -1,7 +1,7 @@
 from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
-from patients.models import Patient
+from patients.models import MedicalRecord, Patient
 from .models import PatientQRCode, QRAccessLog
 
 
@@ -10,6 +10,12 @@ def create_qr_on_patient_registration(sender, instance, created, **kwargs):
     if not created:
         return
     with transaction.atomic():
+        if not MedicalRecord.objects.filter(patient=instance).exists():
+            MedicalRecord.objects.create(
+                patient=instance,
+                medical_record_number=instance.hospital_registration_number,
+                updated_by=instance.created_by,
+            )
         if not PatientQRCode.objects.filter(
             patient=instance, status=PatientQRCode.Status.ACTIVE
         ).exists():

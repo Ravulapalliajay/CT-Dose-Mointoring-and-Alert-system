@@ -1,9 +1,18 @@
-import React, { useState } from "react";
-import { Download, ScanLine, ShieldAlert } from "lucide-react";
-import api, { downloadPdfReport } from "../services/api";
+import React, { useEffect, useRef, useState } from "react";
+import { Camera, CameraOff, ScanLine, ShieldAlert } from "lucide-react";
+import api from "../services/api";
 import QRSubNav from "../components/QRSubNav";
-import StatusBadge from "../components/StatusBadge";
+import QRPatientMedicalView from "../components/QRPatientMedicalView";
 import { QRVerifyResponse } from "../types";
+
+function extractToken(rawValue: string): string {
+  const trimmed = rawValue.trim();
+  if (trimmed.includes("/qr/scan/")) {
+    return trimmed.split("/qr/scan/")[1].split(/[?#]/)[0].replace(/\/+$/, "");
+  }
+  const m = trimmed.match(/(QR-[A-Za-z0-9_-]+)/);
+  return m ? m[1] : trimmed;
+}
 
 export default function QRVerifyPage() {
   const [token, setToken] = useState("");
@@ -11,16 +20,41 @@ export default function QRVerifyPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraMsg, setCameraMsg] = useState("");
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const stopCamera = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => {
+    return () => stopCamera();
+  }, []);
+
+  const verifyRawToken = async (raw: string) => {
+    const clean = extractToken(raw);
+    if (!clean) {
+      setError("Enter or scan a valid QR token or protected URL.");
+      return;
+    }
     setError("");
     setResult(null);
     setLoading(true);
     try {
-      const res = await api.post<QRVerifyResponse>("/qr/verify/", {
-        qr_identifier: token.trim(),
-      });
+      const res = await api.get<QRVerifyResponse>(`/qr/scan/${encodeURIComponent(clean)}/`);
       setResult(res.data);
+      stopCamera();
     } catch (err: any) {
       setError(
         err.response?.data?.detail ||
@@ -32,22 +66,110 @@ export default function QRVerifyPage() {
     }
   };
 
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await verifyRawToken(token);
+  };
+
+  const startCameraScanner = async () => {
+    setCameraMsg("");
+    setError("");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraMsg("Camera API unavailable in this browser context. Use token/URL entry below.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+      setTimeout(async () => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+        const DetectorCtor = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => { detect: (el: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> } }).BarcodeDetector;
+        if (!DetectorCtor) {
+          setCameraMsg(
+            "Live camera preview active. Automatic in-browser QR decoding requires Chromium BarcodeDetector; you can also scan with a phone camera or paste the token below."
+          );
+          return;
+        }
+        const detector = new DetectorCtor({ formats: ["qr_code"] });
+        timerRef.current = window.setInterval(async () => {
+          if (!videoRef.current || videoRef.current.readyState < 2) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            if (codes.length > 0 && codes[0].rawValue) {
+              const scanned = codes[0].rawValue;
+              setToken(scanned);
+              await verifyRawToken(scanned);
+            }
+          } catch {
+            // ignore transient frame read errors
+          }
+        }, 450);
+      }, 100);
+    } catch {
+      setCameraMsg("Camera permission denied or no camera device detected.");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <QRSubNav />
 
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-bold text-[#0F2942]">Scan &amp; Verify Patient QR Code</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          Enter or paste a scanned QR identifier to verify status, permissions, and retrieve authorized CT dose records.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-[#0F2942]">Scan &amp; Verify Patient QR Code</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Scan with the in-app camera or paste a QR identifier / protected URL to view complete medical and CT radiation dose records.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={cameraActive ? stopCamera : startCameraScanner}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-[#0F2942] hover:bg-sky-50"
+          >
+            {cameraActive ? (
+              <>
+                <CameraOff className="h-4 w-4 text-rose-600" aria-hidden="true" />
+                <span>Stop Camera Scanner</span>
+              </>
+            ) : (
+              <>
+                <Camera className="h-4 w-4 text-[#1D6FA5]" aria-hidden="true" />
+                <span>Open In-App Camera Scanner</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {cameraActive && (
+          <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 text-center">
+            <video
+              ref={videoRef}
+              muted
+              playsInline
+              className="mx-auto max-h-64 rounded-lg object-cover"
+            />
+            <p className="mt-2 text-xs text-sky-200">
+              Align the patient QR card inside the frame to verify automatically.
+            </p>
+          </div>
+        )}
+        {cameraMsg && (
+          <p className="mt-3 text-xs font-medium text-amber-700">{cameraMsg}</p>
+        )}
 
         <form onSubmit={handleVerify} className="mt-4 flex flex-wrap gap-3">
           <input
             required
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder="Paste scanned QR identifier (e.g. QR-...)"
+            placeholder="Paste scanned QR identifier or protected scan URL (e.g. QR-...)"
             aria-label="QR identifier"
             className="min-h-[44px] flex-1 rounded-lg border border-slate-300 px-3 text-sm"
           />
@@ -56,110 +178,29 @@ export default function QRVerifyPage() {
             disabled={loading}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1D6FA5] px-5 text-sm font-semibold text-white hover:bg-[#0F2942] disabled:opacity-60"
           >
-            <ScanLine className="h-4 w-4" />
+            <ScanLine className="h-4 w-4" aria-hidden="true" />
             <span>{loading ? "Verifying..." : "Verify QR Code"}</span>
           </button>
         </form>
 
         {error && (
           <div role="alert" className="mt-4 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-            <ShieldAlert className="h-5 w-5 shrink-0" />
+            <ShieldAlert className="h-5 w-5 shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
       </div>
 
       {result && (
-        <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
-            <div>
-              <div className="text-xs font-semibold uppercase text-[#1D6FA5]">
-                Verified Patient Record
-              </div>
-              <h3 className="text-xl font-bold text-[#0F2942]">
-                {result.patient.patient_id} — {result.patient.full_name}
-              </h3>
-              <p className="text-xs text-slate-500">
-                Reg. Date: {result.patient.registration_date} • Referring Doctor:{" "}
-                {result.patient.referring_doctor_name || "Unassigned"} • Clinical Review:{" "}
-                {result.additional.clinical_review_status}
-              </p>
-            </div>
-            {result.additional.report_available && (
-              <button
-                type="button"
-                onClick={() =>
-                  downloadPdfReport(
-                    result.additional.patient_report_endpoint,
-                    `patient_dose_report_${result.patient.patient_id}.pdf`
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D6FA5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2942]"
-              >
-                <Download className="h-4 w-4" />
-                <span>Download Dose PDF</span>
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl bg-[#F4F6F8] p-4">
-              <div className="text-xs text-slate-500">Total Scans</div>
-              <div className="text-xl font-bold text-[#0F2942]">{result.dose_monitoring.total_scans}</div>
-            </div>
-            <div className="rounded-xl bg-[#F4F6F8] p-4">
-              <div className="text-xs text-slate-500">Cumulative CTDIvol</div>
-              <div className="text-xl font-bold text-[#0F2942]">
-                {result.dose_monitoring.cumulative_ctdivol} mGy
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#F4F6F8] p-4">
-              <div className="text-xs text-slate-500">Cumulative DLP</div>
-              <div className="text-xl font-bold text-[#1D6FA5]">
-                {result.dose_monitoring.cumulative_dlp} mGy·cm
-              </div>
-            </div>
-            <div className="rounded-xl bg-[#F4F6F8] p-4">
-              <div className="text-xs text-slate-500">Active Alerts</div>
-              <div className="text-xl font-bold text-rose-700">
-                {result.dose_monitoring.active_alerts_count}
-              </div>
-            </div>
-          </div>
-
-          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Verified patient CT scans">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-[#0F2942] text-xs uppercase text-white">
-                <tr>
-                  <th className="px-3 py-2.5">Scan ID</th>
-                  <th className="px-3 py-2.5">Date</th>
-                  <th className="px-3 py-2.5">Type / Region</th>
-                  <th className="px-3 py-2.5">Scanner</th>
-                  <th className="px-3 py-2.5">CTDIvol</th>
-                  <th className="px-3 py-2.5">DLP</th>
-                  <th className="px-3 py-2.5">Alert</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {result.scans.map((s) => (
-                  <tr key={s.id}>
-                    <td className="px-3 py-2.5 font-semibold text-[#0F2942]">{s.scan_id}</td>
-                    <td className="px-3 py-2.5">{s.scan_date}</td>
-                    <td className="px-3 py-2.5">{s.scan_type} ({s.body_region})</td>
-                    <td className="px-3 py-2.5">{s.scanner_name}</td>
-                    <td className="px-3 py-2.5">{s.ctdivol} mGy</td>
-                    <td className="px-3 py-2.5 font-semibold text-[#1D6FA5]">{s.dlp} mGy·cm</td>
-                    <td className="px-3 py-2.5">
-                      <StatusBadge value={s.alert_info?.category || "NORMAL"} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <QRPatientMedicalView
+          result={result}
+          onScanAnother={() => {
+            setResult(null);
+            setToken("");
+            setError("");
+          }}
+        />
       )}
     </div>
   );
 }
-

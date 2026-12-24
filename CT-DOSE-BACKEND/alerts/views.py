@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import timedelta
+from django.core.cache import cache
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -8,6 +9,7 @@ from rest_framework.response import Response
 from accounts.models import Doctor, Hospital, User, default_audio_alarm_settings
 from accounts.permissions import IsActiveAuthenticated, IsClinicalStaff, IsDoctorOrAdmin
 from audit.utils import log_audit
+from config.cache_utils import build_analytics_cache_key, get_or_set_singleflight
 from notifications.services import dispatch_alert_notifications
 from .models import AlarmEvent, AlertAssignment, ClinicalReview, DoseAlert
 from .serializers import (
@@ -87,6 +89,15 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
             else:
                 qs = qs.filter(status=up)
         return qs
+
+    def list(self, request, *args, **kwargs):
+        cache_key = build_analytics_cache_key("alerts_list", request.user, request.query_params, request.get_host())
+        payload = get_or_set_singleflight(
+            cache_key,
+            lambda: super(DoseAlertViewSet, self).list(request, *args, **kwargs).data,
+            ttl=300,
+        )
+        return Response(payload)
 
     def perform_create(self, serializer):
         alert = serializer.save()
@@ -461,7 +472,16 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def analytics(self, request):
-        qs = self.get_queryset()
+        cache_key = build_analytics_cache_key("alerts_analytics", request.user, request.query_params)
+        payload = get_or_set_singleflight(
+            cache_key,
+            lambda: self._build_analytics_payload(request),
+            ttl=300,
+        )
+        return Response(payload)
+
+    def _build_analytics_payload(self, request):
+        qs = self.get_queryset().prefetch_related(None)
         alerts = list(qs)
         total = len(alerts)
         warning_cnt = sum(1 for a in alerts if a.category == DoseAlert.Category.WARNING)
@@ -549,8 +569,7 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
             "alert", "alert__patient", "alert__scan__scanner", "actor"
         ).filter(Q(alert__in=qs) | Q(alert__isnull=True))[:30]
 
-        return Response(
-            {
+        return {
                 "summary": {
                     "total_alarms": total,
                     "warning_alarms": warning_cnt,
@@ -565,6 +584,5 @@ class DoseAlertViewSet(viewsets.ModelViewSet):
                 "department_stats": department_stats,
                 "recent_events": AlarmEventSerializer(recent_events, many=True).data,
             }
-        )
 
 

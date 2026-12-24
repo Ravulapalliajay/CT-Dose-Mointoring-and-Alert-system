@@ -13,7 +13,12 @@ const EMPTY_FORM = {
   date_of_birth: "",
   sex: "U",
   contact_phone: "",
+  contact_email: "",
+  address: "",
   hospital_registration_number: "",
+  clinical_indication: "",
+  previous_medical_history: "",
+  allergies: "",
   department: "",
   referring_doctor: "",
 };
@@ -137,7 +142,12 @@ export default function PatientsPage() {
       date_of_birth: p.date_of_birth || "",
       sex: p.sex || "U",
       contact_phone: p.contact_phone || "",
+      contact_email: p.contact_email || "",
+      address: p.address || "",
       hospital_registration_number: p.hospital_registration_number || "",
+      clinical_indication: p.clinical_indication || "",
+      previous_medical_history: p.previous_medical_history || "",
+      allergies: p.allergies || "",
       department: p.department ? String(p.department) : "",
       referring_doctor: p.referring_doctor ? String(p.referring_doctor) : "",
     });
@@ -255,8 +265,8 @@ export default function PatientsPage() {
           <table className="w-full text-left text-sm">
             <thead className="bg-[#0F2942] text-xs uppercase text-white">
               <tr>
-                <th className="px-4 py-3">Patient ID</th>
-                <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3">QR Pass</th>
+                <th className="px-4 py-3">Patient ID &amp; Name</th>
                 <th className="px-4 py-3">Age / Sex</th>
                 <th className="px-4 py-3">Hospital Reg. No.</th>
                 <th className="px-4 py-3">Department / Doctor</th>
@@ -281,8 +291,34 @@ export default function PatientsPage() {
               ) : (
                 patients.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-semibold text-[#0F2942]">{p.patient_id}</td>
-                    <td className="px-4 py-3 font-medium">{p.full_name}</td>
+                    <td className="px-4 py-3">
+                      {p.active_qr ? (
+                        <div className="flex items-center gap-2">
+                          <QRCodeImage
+                            value={p.active_qr.scan_url || p.active_qr.qr_identifier}
+                            size={44}
+                            alt={`QR ${p.patient_id}`}
+                            encodeUrl={!p.active_qr.scan_url}
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadQRCodePng(p.active_qr!.qr_identifier, p.patient_id)
+                            }
+                            title="Download QR PNG"
+                            className="rounded border border-slate-200 px-1.5 py-1 text-[11px] font-semibold text-[#1D6FA5] hover:bg-sky-50"
+                          >
+                            PNG
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-[#0F2942]">{p.patient_id}</div>
+                      <div className="font-medium text-slate-900">{p.full_name}</div>
+                    </td>
                     <td className="px-4 py-3">{p.age ?? "N/A"} yrs / {p.sex}</td>
                     <td className="px-4 py-3 text-slate-600">{p.hospital_registration_number}</td>
                     <td className="px-4 py-3">
@@ -413,6 +449,64 @@ export default function PatientsPage() {
                 type="tel"
                 value={form.contact_phone}
                 onChange={(e) => setForm({ ...form, contact_phone: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="p-email" className="mb-1 block text-sm font-medium text-slate-700">
+                Email Address (optional)
+              </label>
+              <input
+                id="p-email"
+                type="email"
+                value={form.contact_email}
+                onChange={(e) => setForm({ ...form, contact_email: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="p-addr" className="mb-1 block text-sm font-medium text-slate-700">
+                Address (optional)
+              </label>
+              <input
+                id="p-addr"
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="p-indication" className="mb-1 block text-sm font-medium text-slate-700">
+                Clinical Indication
+              </label>
+              <input
+                id="p-indication"
+                value={form.clinical_indication}
+                onChange={(e) => setForm({ ...form, clinical_indication: e.target.value })}
+                placeholder="Reason for imaging or chief clinical complaint"
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="p-history" className="mb-1 block text-sm font-medium text-slate-700">
+                Previous Medical History
+              </label>
+              <input
+                id="p-history"
+                value={form.previous_medical_history}
+                onChange={(e) => setForm({ ...form, previous_medical_history: e.target.value })}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="p-allergies" className="mb-1 block text-sm font-medium text-slate-700">
+                Allergies
+              </label>
+              <input
+                id="p-allergies"
+                value={form.allergies}
+                onChange={(e) => setForm({ ...form, allergies: e.target.value })}
+                placeholder="e.g. None known, Iodinated contrast"
                 className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
               />
             </div>

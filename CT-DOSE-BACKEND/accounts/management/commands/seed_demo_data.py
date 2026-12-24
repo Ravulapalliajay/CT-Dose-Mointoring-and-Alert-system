@@ -7,10 +7,85 @@ from django.utils import timezone
 from accounts.models import Department, Doctor, Hospital, User
 from alerts.models import ClinicalReview, DoseAlert
 from alerts.services import evaluate_and_sync_scan_alert
-from dose_monitoring.models import DoseReferenceLevel
-from patients.models import Patient
+from dose_monitoring.models import DoseRecord, DoseReferenceLevel
+from dose_monitoring.services import evaluate_dose_against_drl
+from patients.models import MedicalRecord, Patient
 from scanners.models import CTScanner, ScanProtocol
 from scans.models import CTScan
+
+
+def ensure_medical_and_dose_backfill():
+    """Idempotently backfill Patient address/contacts, MedicalRecord, and DoseRecord rows."""
+    demo_clinical = [
+        ("Persistent occipital headache following minor fall", "Mild hypertension (controlled)", "None known"),
+        ("Persistent cough & dyspnea rule-out PE", "Seasonal asthma", "Penicillin"),
+        ("Right lower quadrant abdominal pain", "Appendectomy (2018)", "Latex"),
+        ("Pre-operative coronary evaluation", "Hyperlipidemia", "Iodinated contrast (mild rash)"),
+        ("Acute focal neurological deficit", "Atrial fibrillation on anticoagulation", "Sulfonamides"),
+        ("Staging abdominal contrast follow-up", "Type 2 Diabetes Mellitus", "None known"),
+    ]
+    for idx, pat in enumerate(Patient.objects.all().order_by("id")):
+        changed = []
+        if not pat.contact_phone:
+            pat.contact_phone = f"+1 (555) 310-{1000 + idx:04d}"
+            changed.append("contact_phone")
+        if not pat.contact_email:
+            slug = pat.full_name.lower().replace(" ", ".").replace("'", "")
+            pat.contact_email = f"{slug}@example.org"
+            changed.append("contact_email")
+        if not pat.address:
+            pat.address = f"{100 + idx * 7} Oakwood Avenue, Metro City, CA"
+            changed.append("address")
+        if changed:
+            pat.save(update_fields=changed)
+
+        ind, hist, allg = demo_clinical[idx % len(demo_clinical)]
+        mr, created = MedicalRecord.objects.get_or_create(
+            patient=pat,
+            defaults={
+                "medical_record_number": pat.hospital_registration_number,
+                "clinical_indication": ind,
+                "previous_medical_history": hist,
+                "allergies": allg,
+            },
+        )
+        if not created and not mr.clinical_indication:
+            mr.clinical_indication = ind
+            mr.previous_medical_history = hist
+            mr.allergies = allg
+            mr.save(update_fields=["clinical_indication", "previous_medical_history", "allergies", "updated_at"])
+
+    # Sync normalized DoseRecord rows & radiologist names
+    for scan in CTScan.objects.select_related("patient", "scanner", "protocol", "referring_doctor").all():
+        if not scan.radiologist_name and scan.referring_doctor:
+            scan.radiologist_name = scan.referring_doctor.full_name
+            scan.save(update_fields=["radiologist_name"])
+        if not DoseRecord.objects.filter(scan=scan).exists():
+            ev = evaluate_dose_against_drl(
+                ctdivol=scan.ctdivol,
+                dlp=scan.dlp,
+                hospital_id=scan.hospital_id,
+                protocol=scan.protocol,
+                scanner=scan.scanner,
+                scan_type=scan.scan_type,
+                body_region=scan.body_region,
+                patient_group=scan.patient_group,
+                age_group=getattr(scan, "age_class", "") or "ANY",
+            )
+            DoseRecord.objects.create(
+                patient=scan.patient,
+                scan=scan,
+                ctdivol=scan.ctdivol,
+                dlp=scan.dlp,
+                scan_type=scan.scan_type,
+                body_region=scan.body_region,
+                scanner_model=scan.scanner.model_name or scan.scanner.name,
+                scan_date=scan.scan_date,
+                scan_time=scan.scan_time,
+                dose_status=ev["category"],
+                ctdivol_reference=ev["reference_ctdivol"],
+                dlp_reference=ev["reference_dlp"],
+            )
 
 
 class Command(BaseCommand):
@@ -19,7 +94,8 @@ class Command(BaseCommand):
     @transaction.atomic
     def handle(self, *args, **options):
         if Patient.objects.exists():
-            self.stdout.write(self.style.WARNING("Demo data already exists. Skipping duplicate seed."))
+            ensure_medical_and_dose_backfill()
+            self.stdout.write(self.style.WARNING("Demo data already exists. Skipping duplicate seed (backfill verified)."))
             return
 
         hospital, _ = Hospital.objects.get_or_create(
@@ -364,6 +440,7 @@ class Command(BaseCommand):
                 comments="Reviewed with lead CT technologist and medical physicist. Closed.",
             )
 
+        ensure_medical_and_dose_backfill()
         self.stdout.write(
             self.style.SUCCESS(
                 f"Seeded {Patient.objects.count()} patients, {CTScanner.objects.count()} scanners, "

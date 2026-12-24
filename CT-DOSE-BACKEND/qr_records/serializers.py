@@ -1,3 +1,4 @@
+from django.conf import settings
 from rest_framework import serializers
 from .models import PatientQRCode, QRAccessLog
 
@@ -5,10 +6,16 @@ from .models import PatientQRCode, QRAccessLog
 class PatientQRCodeSerializer(serializers.ModelSerializer):
     patient_code = serializers.CharField(source="patient.patient_id", read_only=True)
     patient_name = serializers.CharField(source="patient.full_name", read_only=True)
+    patient_registration_date = serializers.DateField(source="patient.registration_date", read_only=True)
     hospital_name = serializers.CharField(source="patient.hospital.name", read_only=True)
     department_name = serializers.CharField(source="patient.department.name", read_only=True)
+    medical_record_number = serializers.CharField(
+        source="patient.hospital_registration_number", read_only=True
+    )
     created_by_name = serializers.CharField(source="created_by.full_name", read_only=True)
     revoked_by_name = serializers.CharField(source="revoked_by.full_name", read_only=True)
+    scan_url = serializers.SerializerMethodField()
+    download_url = serializers.SerializerMethodField()
 
     class Meta:
         model = PatientQRCode
@@ -17,9 +24,13 @@ class PatientQRCodeSerializer(serializers.ModelSerializer):
             "patient",
             "patient_code",
             "patient_name",
+            "patient_registration_date",
             "hospital_name",
             "department_name",
+            "medical_record_number",
             "qr_identifier",
+            "scan_url",
+            "download_url",
             "status",
             "created_by",
             "created_by_name",
@@ -41,13 +52,20 @@ class PatientQRCodeSerializer(serializers.ModelSerializer):
             "revoked_at",
         ]
 
+    def get_scan_url(self, obj):
+        base = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+        return f"{base}/qr/scan/{obj.qr_identifier}"
+
+    def get_download_url(self, obj):
+        return f"/qr/download/{obj.patient.patient_id}/"
+
 
 class QRVerifyRequestSerializer(serializers.Serializer):
-    qr_identifier = serializers.CharField(max_length=128)
+    qr_identifier = serializers.CharField(max_length=512)
 
 
 class QRGenerateRequestSerializer(serializers.Serializer):
-    patient = serializers.IntegerField()
+    patient = serializers.CharField(max_length=64)
     expires_in_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
 

@@ -1,0 +1,336 @@
+name: "All 4 Test Suites & Excel Reports Pipeline"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  selenium-web-e2e-tests:
+    name: 1. Selenium Web E2E Tests (300 Cases)
+    runs-on: ubuntu-latest
+
+    env:
+      USE_SQLITE: "True"
+      SECRET_KEY: "ci-selenium-test-key"
+      DEBUG: "True"
+      DRF_THROTTLE_ANON: "50000/minute"
+      DRF_THROTTLE_USER: "50000/minute"
+      DRF_THROTTLE_LOGIN: "5000/minute"
+      DRF_THROTTLE_QR_VERIFY: "5000/minute"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: CT-DOSE-BACKEND/requirements.txt
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install backend dependencies, run Django QR tests & seed database
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python manage.py migrate --noinput
+          python manage.py test qr_records
+          python manage.py seed_demo_data
+
+      - name: Build Web Frontend (Vite)
+        working-directory: CT-DOSE-FRONTEND/WEB-APP
+        run: |
+          npm ci
+          VITE_API_BASE_URL=http://127.0.0.1:8000/api npm run build
+
+      - name: Install Selenium test runner dependencies
+        working-directory: selenium-tests
+        run: npm install
+
+      - name: Start Backend + Vite Preview and run 300 Selenium E2E cases
+        run: |
+          python CT-DOSE-BACKEND/manage.py runserver 127.0.0.1:8000 --noreload &
+          BACK_PID=$!
+          npx --prefix CT-DOSE-FRONTEND/WEB-APP vite preview --host 127.0.0.1 --port 4173 &
+          WEB_PID=$!
+          cleanup() { kill $BACK_PID $WEB_PID 2>/dev/null || true; }
+          trap cleanup EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health/ >/dev/null && curl -sf http://127.0.0.1:4173/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          WEB_URL=http://127.0.0.1:4173 API_URL=http://127.0.0.1:8000/api node selenium-tests/tests/login-tests.js
+
+      - name: Upload Selenium Excel Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-test-excel-report
+          path: |
+            selenium-tests/reports/selenium-test-report.xlsx
+            selenium-tests/reports/selenium-results.json
+
+  appium-mobile-e2e-tests:
+    name: 2. Appium & Mobile App E2E Tests (300 Cases)
+    runs-on: ubuntu-latest
+
+    env:
+      USE_SQLITE: "True"
+      SECRET_KEY: "ci-appium-test-key"
+      DEBUG: "True"
+      DRF_THROTTLE_ANON: "50000/minute"
+      DRF_THROTTLE_USER: "50000/minute"
+      DRF_THROTTLE_LOGIN: "5000/minute"
+      DRF_THROTTLE_QR_VERIFY: "5000/minute"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: CT-DOSE-BACKEND/requirements.txt
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install backend dependencies, run Django QR tests & seed database
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python manage.py migrate --noinput
+          python manage.py test qr_records
+          python manage.py seed_demo_data
+
+      - name: Install Appium test runner dependencies
+        working-directory: appium-tests
+        run: npm install
+
+      - name: Start Backend and run 300 Appium / Mobile E2E cases
+        run: |
+          python CT-DOSE-BACKEND/manage.py runserver 127.0.0.1:8000 --noreload &
+          BACK_PID=$!
+          trap "kill $BACK_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          API_URL=http://127.0.0.1:8000/api node appium-tests/tests/login-tests.js
+
+      - name: Upload Appium Mobile Excel Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-mobile-excel-report
+          path: |
+            appium-tests/reports/appium-test-report.xlsx
+            appium-tests/reports/appium-results.json
+
+  security-validation-tests:
+    name: 3. Security & Validation Assessment (300 Cases)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ct_dose_db
+          POSTGRES_USER: ct_dose_user
+          POSTGRES_PASSWORD: ct_dose_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ct_dose_user -d ct_dose_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      USE_SQLITE: "False"
+      DB_NAME: ct_dose_db
+      DB_USER: ct_dose_user
+      DB_PASSWORD: ct_dose_ci_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      SECRET_KEY: "ci-security-assessment-key"
+      DEBUG: "False"
+      SECURE_SSL_REDIRECT: "False"
+      DRF_THROTTLE_ANON: "50000/minute"
+      DRF_THROTTLE_USER: "50000/minute"
+      DRF_THROTTLE_LOGIN: "5000/minute"
+      DRF_THROTTLE_QR_VERIFY: "5000/minute"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: CT-DOSE-BACKEND/requirements.txt
+
+      - name: Install backend & security test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r CT-DOSE-BACKEND/requirements.txt
+          pip install -r security-tests/requirements.txt
+
+      - name: Migrate & seed PostgreSQL database
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python manage.py migrate --noinput
+          python manage.py seed_demo_data
+
+      - name: Start Gunicorn server & run 300 Security & Validation tests
+        run: |
+          gunicorn config.wsgi:application --chdir CT-DOSE-BACKEND --bind 127.0.0.1:8000 --workers 4 &
+          BACK_PID=$!
+          trap "kill $BACK_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          API_URL=http://127.0.0.1:8000/api python security-tests/run_security_assessment.py
+
+      - name: Upload Security Validation Excel Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-validation-excel-report
+          path: |
+            security-tests/reports/security-validation-report.xlsx
+            security-tests/reports/security-results.json
+
+  baseline-load-100vu-tests:
+    name: 4. Baseline Load Test (100 Virtual Users, 60s)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ct_dose_db
+          POSTGRES_USER: ct_dose_user
+          POSTGRES_PASSWORD: ct_dose_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ct_dose_user -d ct_dose_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      USE_SQLITE: "False"
+      DB_NAME: ct_dose_db
+      DB_USER: ct_dose_user
+      DB_PASSWORD: ct_dose_ci_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      SECRET_KEY: "ci-load-test-key"
+      DEBUG: "False"
+      SECURE_SSL_REDIRECT: "False"
+      DRF_THROTTLE_ANON: "1000000/minute"
+      DRF_THROTTLE_USER: "1000000/minute"
+      DRF_THROTTLE_LOGIN: "10000/minute"
+      DRF_THROTTLE_QR_VERIFY: "100000/minute"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: CT-DOSE-BACKEND/requirements.txt
+
+      - name: Install backend & load test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r CT-DOSE-BACKEND/requirements.txt
+          pip install -r load-tests/requirements.txt
+
+      - name: Migrate & seed PostgreSQL database
+        working-directory: CT-DOSE-BACKEND
+        run: |
+          python manage.py migrate --noinput
+          python manage.py seed_demo_data
+
+      - name: Start Gunicorn server & run 100-VU 60-Second Load Test
+        run: |
+          gunicorn config.wsgi:application --chdir CT-DOSE-BACKEND --bind 127.0.0.1:8000 --workers 4 --threads 8 --timeout 60 &
+          BACK_PID=$!
+          trap "kill $BACK_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          python load-tests/run_load_suite.py --api-url http://127.0.0.1:8000/api --users 100 --duration 60
+
+      - name: Upload Load Testing Excel Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-testing-excel-report
+          path: |
+            load-tests/reports/load-testing-report.xlsx
+            load-tests/reports/load-results.json
+
+  consolidated-excel-reports:
+    name: Downloadable All-4 Excel Reports Bundle
+    runs-on: ubuntu-latest
+    needs:
+      - selenium-web-e2e-tests
+      - appium-mobile-e2e-tests
+      - security-validation-tests
+      - baseline-load-100vu-tests
+    if: always()
+
+    steps:
+      - name: Download all 4 Excel report artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-excel-reports
+
+      - name: Publish combined Excel report summary
+        run: |
+          echo "# CT DoseGuard — All 4 Automated Test Suites Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Suite | Result | Excel Artifact |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 1. Selenium Web E2E (300 cases) | ${{ needs.selenium-web-e2e-tests.result }} | selenium-test-report.xlsx |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 2. Appium & Mobile E2E (300 cases) | ${{ needs.appium-mobile-e2e-tests.result }} | appium-test-report.xlsx |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 3. Security & Validation (300 cases) | ${{ needs.security-validation-tests.result }} | security-validation-report.xlsx |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| 4. Baseline Load (100 VUs, 60s) | ${{ needs.baseline-load-100vu-tests.result }} | load-testing-report.xlsx |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload single bundle containing all 4 Excel reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-4-ct-dose-excel-reports
+          path: all-excel-reports/**/*.xlsx

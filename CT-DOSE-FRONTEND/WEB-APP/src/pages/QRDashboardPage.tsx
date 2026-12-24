@@ -78,7 +78,12 @@ export default function QRDashboardPage() {
                 className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-[#F4F6F8]/60 p-3.5"
               >
                 <div className="flex items-center gap-3">
-                  <QRCodeImage value={qr.qr_identifier} size={56} alt={`QR for ${qr.patient_code}`} />
+                  <QRCodeImage
+                    value={qr.scan_url || qr.qr_identifier}
+                    size={56}
+                    alt={`QR for ${qr.patient_code}`}
+                    encodeUrl={!qr.scan_url}
+                  />
                   <div>
                     <div className="font-semibold text-[#0F2942]">
                       {qr.patient_code} — {qr.patient_name}
@@ -92,11 +97,19 @@ export default function QRDashboardPage() {
                       >
                         {qr.status}
                       </span>{" "}
-                      • {new Date(qr.created_at).toLocaleDateString()}
+                      • {qr.patient_registration_date || new Date(qr.created_at).toLocaleDateString()}
                     </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  {qr.status === "ACTIVE" && (
+                    <Link
+                      to={`/qr/scan/${qr.qr_identifier}`}
+                      className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-[#1D6FA5] hover:bg-sky-100"
+                    >
+                      Medical Record
+                    </Link>
+                  )}
                   <Link
                     to={`/qr-records/${qr.id}`}
                     className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F2942] hover:bg-sky-50"
